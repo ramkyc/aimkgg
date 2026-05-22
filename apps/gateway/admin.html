@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>aimkgg — Memory Gateway Admin</title>
+  <style>
+    :root {
+      --bg:        #0f1117;
+      --surface:   #1a1d27;
+      --surface2:  #22263a;
+      --border:    #2d3148;
+      --text:      #e2e6f0;
+      --muted:     #7b84a0;
+      --green:     #22c55e;
+      --red:       #ef4444;
+      --amber:     #f59e0b;
+      --blue:      #3b82f6;
+      --purple:    #a855f7;
+      --accent:    #6366f1;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: ui-monospace, "SF Mono", "Fira Code", monospace;
+      font-size: 13px;
+      min-height: 100vh;
+    }
+
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 14px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    header h1 { font-size: 15px; font-weight: 600; letter-spacing: .04em; color: var(--text); }
+    header h1 span { color: var(--accent); }
+    #refresh-info { color: var(--muted); font-size: 11px; }
+    #refresh-btn {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 5px 12px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    #refresh-btn:hover { background: var(--border); }
+
+    main { padding: 20px 24px; display: grid; gap: 20px; }
+
+    /* ── Health bar ── */
+    #health-bar {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 14px;
+      border-radius: 20px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      font-size: 12px;
+      font-weight: 500;
+    }
+    .dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+    .dot.green  { background: var(--green);  box-shadow: 0 0 6px var(--green); }
+    .dot.red    { background: var(--red);    box-shadow: 0 0 6px var(--red); }
+    .dot.amber  { background: var(--amber);  box-shadow: 0 0 6px var(--amber); }
+    .dot.pulse  { animation: pulse 2s infinite; }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50%       { opacity: .4; }
+    }
+
+    /* ── Stat cards ── */
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px; }
+    .card-value { font-size: 28px; font-weight: 700; color: var(--text); line-height: 1; }
+    .card-sub   { color: var(--muted); font-size: 11px; margin-top: 4px; }
+    .card-value.amber { color: var(--amber); }
+    .card-value.green { color: var(--green); }
+    .card-value.blue  { color: var(--blue); }
+
+    /* ── Progress bar ── */
+    .progress-track {
+      height: 6px;
+      border-radius: 3px;
+      background: var(--surface2);
+      margin-top: 10px;
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: 3px;
+      background: var(--green);
+      transition: width .5s ease;
+    }
+
+    /* ── Tables ── */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    .panel-header {
+      padding: 12px 16px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 600;
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: .08em;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .panel-header .badge {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 2px 8px;
+      font-size: 11px;
+      color: var(--text);
+    }
+    table { width: 100%; border-collapse: collapse; }
+    th {
+      text-align: left;
+      padding: 8px 16px;
+      font-size: 11px;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: .06em;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface2);
+    }
+    td {
+      padding: 9px 16px;
+      border-bottom: 1px solid var(--border);
+      font-size: 12px;
+      vertical-align: middle;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: var(--surface2); }
+
+    /* source colors */
+    .tag {
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 10px;
+      font-size: 11px;
+      font-weight: 500;
+      border: 1px solid transparent;
+    }
+    .tag-cowork    { background: #1e2a4a; color: #7eb8f7; border-color: #2d4a80; }
+    .tag-hermes    { background: #2a1e3a; color: #c47ef7; border-color: #5a3a80; }
+    .tag-opencode  { background: #1e3a28; color: #7ef7a8; border-color: #3a8060; }
+    .tag-chatgpt   { background: #2a2a1e; color: #f7d07e; border-color: #80703a; }
+    .tag-perplexity{ background: #1e3a3a; color: #7ef0f7; border-color: #3a7a80; }
+    .tag-ollama    { background: #3a1e1e; color: #f77e7e; border-color: #803a3a; }
+    .tag-default   { background: var(--surface2); color: var(--muted); border-color: var(--border); }
+
+    /* extraction status */
+    .status-done    { color: var(--green); }
+    .status-pending { color: var(--amber); }
+
+    /* inline bar for source table */
+    .bar-wrap { display: flex; align-items: center; gap: 8px; }
+    .mini-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--surface2); overflow: hidden; }
+    .mini-fill { height: 100%; border-radius: 2px; background: var(--accent); }
+
+    /* events feed */
+    .event-prompt {
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 420px;
+    }
+    .ts { color: var(--muted); font-size: 11px; }
+
+    /* two-column layout */
+    .two-col {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 20px;
+    }
+    @media (max-width: 900px) { .two-col { grid-template-columns: 1fr; } }
+
+    /* loading skeleton */
+    .skeleton { color: var(--muted); padding: 24px 16px; text-align: center; }
+
+    /* error */
+    .err { color: var(--red); padding: 12px 16px; font-size: 12px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <h1><span>aimkgg</span> — Memory Gateway Admin</h1>
+  <div style="display:flex;align-items:center;gap:12px;">
+    <span id="refresh-info">—</span>
+    <button id="refresh-btn" onclick="refresh()">↻ Refresh</button>
+  </div>
+</header>
+
+<main>
+
+  <!-- Health chips -->
+  <div id="health-bar">
+    <div class="chip"><div class="dot amber pulse"></div>Loading…</div>
+  </div>
+
+  <!-- Stat cards -->
+  <div class="cards" id="cards">
+    <div class="card"><div class="card-label">Total Events</div><div class="card-value">—</div></div>
+    <div class="card"><div class="card-label">Extracted</div><div class="card-value">—</div></div>
+    <div class="card"><div class="card-label">Pending Extraction</div><div class="card-value">—</div></div>
+    <div class="card"><div class="card-label">Last 24 h</div><div class="card-value">—</div></div>
+  </div>
+
+  <!-- Source + Scope breakdown -->
+  <div class="two-col">
+    <div class="panel" id="source-panel">
+      <div class="panel-header">By Source App <span class="badge" id="source-count">—</span></div>
+      <div class="skeleton">Loading…</div>
+    </div>
+
+    <div class="panel" id="scope-panel">
+      <div class="panel-header">By Scope <span class="badge" id="scope-count">—</span></div>
+      <div class="skeleton">Loading…</div>
+    </div>
+  </div>
+
+  <!-- Recent events feed -->
+  <div class="panel" id="events-panel">
+    <div class="panel-header">
+      Recent Events
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select id="filter-app" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+          <option value="">All sources</option>
+        </select>
+        <select id="filter-extracted" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+          <option value="">All</option>
+          <option value="false">Pending only</option>
+          <option value="true">Extracted only</option>
+        </select>
+      </div>
+    </div>
+    <div class="skeleton">Loading…</div>
+  </div>
+
+</main>
+
+<script>
+const BASE = window.location.origin;  // same host as this page (gateway)
+let knownApps = new Set();
+
+function tagClass(app) {
+  if (!app) return 'tag-default';
+  const a = app.toLowerCase();
+  if (a.includes('cowork'))     return 'tag-cowork';
+  if (a.includes('hermes'))     return 'tag-hermes';
+  if (a.includes('opencode'))   return 'tag-opencode';
+  if (a.includes('chatgpt'))    return 'tag-chatgpt';
+  if (a.includes('perplexity')) return 'tag-perplexity';
+  if (a.includes('ollama'))     return 'tag-ollama';
+  return 'tag-default';
+}
+
+function fmt(ts) {
+  if (!ts) return '—';
+  try {
+    const d = new Date(ts);
+    return d.toLocaleString(undefined, {
+      month: 'short', day: 'numeric',
+      hour: '2-digit', minute: '2-digit'
+    });
+  } catch { return ts; }
+}
+
+async function fetchHealth() {
+  try {
+    const r = await fetch(`${BASE}/health`);
+    const d = await r.json();
+    const bar = document.getElementById('health-bar');
+    const statusOk = d.status === 'ok';
+    bar.innerHTML = `
+      <div class="chip">
+        <div class="dot ${statusOk ? 'green' : 'red'}"></div>
+        Gateway ${statusOk ? 'OK' : 'DEGRADED'}
+      </div>
+      <div class="chip">
+        <div class="dot ${d.graph === 'connected' ? 'green' : 'red'}"></div>
+        Neo4j ${d.graph}
+      </div>
+      <div class="chip">
+        <div class="dot ${d.db === 'ok' ? 'green' : 'red'}"></div>
+        SQLite ${d.db}
+      </div>
+      <div class="chip">
+        <div class="dot green pulse"></div>
+        Live
+      </div>
+    `;
+  } catch {
+    document.getElementById('health-bar').innerHTML =
+      '<div class="chip"><div class="dot red"></div>Gateway unreachable</div>';
+  }
+}
+
+async function fetchStats() {
+  try {
+    const r = await fetch(`${BASE}/admin/stats`);
+    const d = await r.json();
+    const t = d.totals;
+
+    // Stat cards
+    document.getElementById('cards').innerHTML = `
+      <div class="card">
+        <div class="card-label">Total Events</div>
+        <div class="card-value blue">${t.events.toLocaleString()}</div>
+        <div class="card-sub">across all sources</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Extracted</div>
+        <div class="card-value green">${t.extracted.toLocaleString()}</div>
+        <div class="card-sub">${t.extraction_pct}% complete</div>
+        <div class="progress-track">
+          <div class="progress-fill" style="width:${t.extraction_pct}%"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-label">Pending Extraction</div>
+        <div class="card-value ${t.pending_extraction > 0 ? 'amber' : 'green'}">${t.pending_extraction.toLocaleString()}</div>
+        <div class="card-sub">in queue</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Last 24 h</div>
+        <div class="card-value blue">${(d.last_24h || 0).toLocaleString()}</div>
+        <div class="card-sub">events ingested</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Last Event</div>
+        <div class="card-value" style="font-size:14px;">${fmt(d.latest_event)}</div>
+        <div class="card-sub">most recent ingestion</div>
+      </div>
+    `;
+
+    // Source breakdown
+    const maxCount = Math.max(...d.by_source.map(s => s.total), 1);
+    const sourceRows = d.by_source.map(s => {
+      const pct = Math.round(s.total / maxCount * 100);
+      const extPct = s.total ? Math.round(s.extracted / s.total * 100) : 0;
+      knownApps.add(s.app);
+      return `
+        <tr>
+          <td><span class="tag ${tagClass(s.app)}">${s.app}</span></td>
+          <td>${s.total.toLocaleString()}</td>
+          <td>
+            <div class="bar-wrap">
+              <div class="mini-bar"><div class="mini-fill" style="width:${pct}%"></div></div>
+              <span style="color:var(--green);min-width:36px;text-align:right">${extPct}%</span>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+
+    document.getElementById('source-panel').innerHTML = `
+      <div class="panel-header">By Source App <span class="badge">${d.by_source.length}</span></div>
+      <table>
+        <thead><tr><th>Source</th><th>Events</th><th>Extracted %</th></tr></thead>
+        <tbody>${sourceRows || '<tr><td colspan="3" class="skeleton">No data</td></tr>'}</tbody>
+      </table>`;
+
+    // Scope breakdown
+    const maxScope = Math.max(...d.by_scope.map(s => s.total), 1);
+    const scopeRows = d.by_scope.map(s => {
+      const pct = Math.round(s.total / maxScope * 100);
+      return `
+        <tr>
+          <td style="color:var(--blue)">${s.scope}</td>
+          <td>${s.total.toLocaleString()}</td>
+          <td>
+            <div class="bar-wrap">
+              <div class="mini-bar"><div class="mini-fill" style="width:${pct}%;background:var(--blue)"></div></div>
+            </div>
+          </td>
+        </tr>`;
+    }).join('');
+
+    document.getElementById('scope-panel').innerHTML = `
+      <div class="panel-header">By Scope <span class="badge">${d.by_scope.length}</span></div>
+      <table>
+        <thead><tr><th>Scope</th><th>Events</th><th>Share</th></tr></thead>
+        <tbody>${scopeRows || '<tr><td colspan="3" class="skeleton">No data</td></tr>'}</tbody>
+      </table>`;
+
+    // Populate app filter dropdown (preserve selection)
+    const sel = document.getElementById('filter-app');
+    const prev = sel.value;
+    sel.innerHTML = '<option value="">All sources</option>';
+    [...knownApps].sort().forEach(app => {
+      const opt = document.createElement('option');
+      opt.value = app; opt.textContent = app;
+      if (app === prev) opt.selected = true;
+      sel.appendChild(opt);
+    });
+
+  } catch (e) {
+    document.getElementById('cards').innerHTML =
+      `<div class="err">Failed to load stats: ${e.message}</div>`;
+  }
+}
+
+async function fetchEvents() {
+  const app = document.getElementById('filter-app').value;
+  const extracted = document.getElementById('filter-extracted').value;
+  let url = `${BASE}/admin/events?limit=40`;
+  if (app) url += `&app_id=${encodeURIComponent(app)}`;
+  if (extracted !== '') url += `&extracted=${extracted}`;
+
+  try {
+    const r = await fetch(url);
+    const d = await r.json();
+    const rows = d.events.map(e => `
+      <tr>
+        <td class="ts">${fmt(e.timestamp)}</td>
+        <td><span class="tag ${tagClass(e.app)}">${e.app}</span></td>
+        <td style="color:var(--blue);font-size:11px">${e.scope}</td>
+        <td class="event-prompt" title="${(e.prompt_preview || '').replace(/"/g, '&quot;')}">${
+          e.prompt_preview ? e.prompt_preview.replace(/</g, '&lt;') : '—'
+        }</td>
+        <td class="${e.extracted ? 'status-done' : 'status-pending'}">
+          ${e.extracted ? '✓ done' : '⏳ pending'}
+        </td>
+      </tr>`).join('');
+
+    document.getElementById('events-panel').innerHTML = `
+      <div class="panel-header">
+        Recent Events
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="filter-app" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+            <option value="">All sources</option>
+            ${[...knownApps].sort().map(a =>
+              `<option value="${a}" ${a === app ? 'selected' : ''}>${a}</option>`
+            ).join('')}
+          </select>
+          <select id="filter-extracted" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+            <option value="" ${extracted === '' ? 'selected' : ''}>All</option>
+            <option value="false" ${extracted === 'false' ? 'selected' : ''}>Pending only</option>
+            <option value="true"  ${extracted === 'true'  ? 'selected' : ''}>Extracted only</option>
+          </select>
+          <span style="color:var(--muted);font-size:11px">${d.count} event${d.count !== 1 ? 's' : ''}</span>
+        </div>
+      </div>
+      <table>
+        <thead><tr><th>Time</th><th>Source</th><th>Scope</th><th>Prompt preview</th><th>Status</th></tr></thead>
+        <tbody>${rows || '<tr><td colspan="5" class="skeleton">No events found</td></tr>'}</tbody>
+      </table>`;
+
+  } catch (e) {
+    document.getElementById('events-panel').innerHTML =
+      `<div class="panel-header">Recent Events</div><div class="err">Failed: ${e.message}</div>`;
+  }
+}
+
+async function refresh() {
+  document.getElementById('refresh-info').textContent = 'Refreshing…';
+  await Promise.all([fetchHealth(), fetchStats(), fetchEvents()]);
+  const now = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  document.getElementById('refresh-info').textContent = `Updated ${now}`;
+}
+
+// Auto-refresh every 30s
+refresh();
+setInterval(refresh, 30_000);
+</script>
+</body>
+</html>

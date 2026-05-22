@@ -1,0 +1,181 @@
+"""
+transcript_search.py
+────────────────────
+Embedding-based semantic search over the SQLite transcript store.
+Returns raw text snippets from past prompts/responses that are semantically
+close to the current query.
+
+Uses the local Ollama embedding endpoint (nomic-embed-text) — no extra Python
+dependencies beyond httpx (already a project requirement).
+
+Configuration (via .env):
+  EMBEDDING_BASE_URL   Ollama base URL          (default: http://localhost:11434)
+  EMBEDDING_MODEL      Ollama embedding model   (default: nomic-embed-text)
+  SQLITE_PATH          SQLite transcript DB     (default: data/sqlite/transcripts.db)
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import sqlite3
+
+import httpx
+
+logger = logging.getLogger(__name__)
+
+# ── Config ─────────────────────────────────────────────────────────────────────
+_OLLAMA_BASE = os.environ.get("EMBEDDING_BASE_URL", "http://localhost:11434").rstrip("/")
+_EMBED_MODEL = os.environ.get("EMBEDDING_MODEL", "nomic-embed-text")
+_EMBED_URL = f"{_OLLAMA_BASE}/api/embed"
+
+# Cap corpus size: nomic-embed-text is fast, but 500 API calls would stall retrieval
+_CORPUS_LIMIT = 200
+
+# Minimum cosine similarity to include a snippet
+_MIN_SCORE = 0.30
+
+
+# ── Pure-Python cosine similarity (no numpy) ───────────────────────────────────
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(x * x for x in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+# ── Ollama embed helper ────────────────────────────────────────────────────────
+
+async def _embed_batch(texts: list[str], client: httpx.AsyncClient) -> list[list[float]] | None:
+    """
+    Embed a list of texts via Ollama /api/embed (batch endpoint).
+    Returns a list of embedding vectors, or None if Ollama is unreachable.
+    """
+    try:
+        resp = await client.post(
+            _EMBED_URL,
+            json={"model": _EMBED_MODEL, "input": texts},
+            timeout=60.0,
+        )
+        resp.raise_for_status()
+        return resp.json()["embeddings"]
+    except httpx.HTTPStatusError as exc:
+        logger.error("Ollama embed HTTP error %s: %s", exc.response.status_code, exc)
+    except httpx.ConnectError:
+        logger.warning("Ollama not reachable at %s — transcript search will fall back to LIKE", _OLLAMA_BASE)
+    except Exception as exc:
+        logger.error("Ollama embed failed: %s", exc)
+    return None
+
+
+# ── Main class ─────────────────────────────────────────────────────────────────
+
+class TranscriptSearch:
+    """
+    Semantic search over the SQLite transcript store using Ollama embeddings.
+
+    Embeddings are computed on every call (no local cache needed — nomic-embed-text
+    is fast and the corpus is capped at _CORPUS_LIMIT rows). Falls back to a simple
+    SQL LIKE search when Ollama is unavailable.
+    """
+
+    def __init__(self, db_path: str | None = None) -> None:
+        self._db_path = db_path or os.environ.get("SQLITE_PATH", "data/sqlite/transcripts.db")
+
+    def _get_connection(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self._db_path)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    async def search(
+        self,
+        query: str,
+        scope: str | None = None,
+        limit: int = 4,
+    ) -> list[str]:
+        """
+        Return up to `limit` text snippets semantically similar to `query`.
+        Falls back to SQL LIKE search when Ollama is unreachable.
+        """
+        try:
+            return await self._embedding_search(query, scope, limit)
+        except Exception as exc:
+            logger.error("Embedding search failed, falling back to LIKE search: %s", exc)
+            return self._fallback_search(query, scope, limit)
+
+    async def _embedding_search(
+        self, query: str, scope: str | None, limit: int
+    ) -> list[str]:
+        # ── 1. Load corpus from SQLite ─────────────────────────────────────────
+        conn = self._get_connection()
+        try:
+            sql = "SELECT event_id, prompt, response FROM events"
+            params: list = []
+            if scope:
+                sql += " WHERE scope = ?"
+                params.append(scope)
+            sql += f" ORDER BY timestamp DESC LIMIT {_CORPUS_LIMIT}"
+            rows = conn.execute(sql, params).fetchall()
+        finally:
+            conn.close()
+
+        if not rows:
+            return []
+
+        texts = [f"{r['prompt']} {r['response']}" for r in rows]
+
+        # ── 2. Embed query + corpus in two batches ─────────────────────────────
+        async with httpx.AsyncClient() as client:
+            query_embeddings = await _embed_batch([query], client)
+            if query_embeddings is None:
+                return self._fallback_search(query, scope, limit)
+
+            corpus_embeddings = await _embed_batch(texts, client)
+            if corpus_embeddings is None:
+                return self._fallback_search(query, scope, limit)
+
+        query_vec = query_embeddings[0]
+
+        # ── 3. Cosine similarity + rank ────────────────────────────────────────
+        scored: list[tuple[float, str]] = []
+        for vec, text in zip(corpus_embeddings, texts):
+            score = _cosine(query_vec, vec)
+            if score >= _MIN_SCORE:
+                scored.append((score, text))
+
+        scored.sort(key=lambda t: t[0], reverse=True)
+
+        return [text[:500] for _, text in scored[:limit]]
+
+    def _fallback_search(self, query: str, scope: str | None, limit: int) -> list[str]:
+        """Simple LIKE search used when Ollama is unavailable."""
+        keywords = [w for w in query.split() if len(w) > 4][:5]
+        if not keywords:
+            return []
+        try:
+            conn = self._get_connection()
+            try:
+                conditions = " OR ".join(
+                    ["prompt LIKE ? OR response LIKE ?" for _ in keywords]
+                )
+                params: list = []
+                for kw in keywords:
+                    params += [f"%{kw}%", f"%{kw}%"]
+                if scope:
+                    conditions = f"scope = ? AND ({conditions})"
+                    params = [scope] + params
+                sql = (
+                    f"SELECT prompt, response FROM events "
+                    f"WHERE {conditions} ORDER BY timestamp DESC LIMIT {limit}"
+                )
+                rows = conn.execute(sql, params).fetchall()
+                return [f"{r['prompt'][:300]} ... {r['response'][:200]}" for r in rows]
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.error("Fallback transcript search failed: %s", exc)
+            return []

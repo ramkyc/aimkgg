@@ -1,0 +1,45 @@
+# Registered AI apps and their connector configuration.
+# Each entry tells the gateway how to identify requests coming from a given tool.
+
+apps:
+  ollama-cli:
+    app_id: ollama-cli
+    description: "Terminal / CLI usage via Ollama proxy wrapper"
+    connector_type: proxy
+    default_scope_prefix: "global:work"
+    tags: ["terminal", "cli"]
+
+  cursor:
+    app_id: cursor
+    description: "Cursor IDE agent"
+    connector_type: mcp
+    default_scope_prefix: "project"   # resolved to project:<cwd-basename> at runtime
+    tags: ["ide", "coding"]
+
+  claude-desktop:
+    app_id: claude-desktop
+    description: "Claude Desktop via MCP connector"
+    connector_type: mcp
+    default_scope_prefix: "global:work"
+    tags: ["chat", "general"]
+
+  vscode:
+    app_id: vscode
+    description: "VS Code Copilot / Continue extension"
+    connector_type: proxy
+    default_scope_prefix: "project"
+    tags: ["ide", "coding"]
+
+  lm-studio:
+    app_id: lm-studio
+    description: "LM Studio local model server"
+    connector_type: proxy
+    default_scope_prefix: "global:work"
+    tags: ["local-model"]
+
+  custom-script:
+    app_id: custom-script
+    description: "Ad-hoc Python or shell scripts calling the gateway directly"
+    connector_type: direct
+    default_scope_prefix: "global:work"
+    tags: ["script"]

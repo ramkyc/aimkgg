@@ -1,0 +1,49 @@
+# Available model endpoints.
+# The gateway forwards to whichever target_model is specified in the request.
+# If target_model is omitted, the default for the app's connector is used.
+
+default_model: "llama3.2:latest"
+
+endpoints:
+  # ── Ollama (local) ─────────────────────────────────────────────────────────
+  ollama:
+    base_url: "http://localhost:11434"
+    api_style: "ollama"          # uses /api/chat or /api/generate
+    models:
+      - "llama3.2:latest"
+      - "llama3.2:3b"
+      - "qwen2.5:7b"
+      - "qwen2.5-coder:7b"
+      - "qwen3-coder:32b"
+      - "deepseek-r1:14b"
+      - "mistral:latest"
+      - "phi4:latest"
+      - "nomic-embed-text"       # embedding model
+
+  # ── OpenAI-compatible (cloud, opt-in) ─────────────────────────────────────
+  openai:
+    base_url: "https://api.openai.com/v1"
+    api_style: "openai"
+    requires_env: "OPENAI_API_KEY"
+    models:
+      - "gpt-4o"
+      - "gpt-4o-mini"
+
+  # ── Anthropic (cloud, opt-in) ─────────────────────────────────────────────
+  anthropic:
+    base_url: "https://api.anthropic.com/v1"
+    api_style: "anthropic"
+    requires_env: "ANTHROPIC_API_KEY"
+    models:
+      - "claude-opus-4-6"
+      - "claude-sonnet-4-6"
+      - "claude-haiku-4-5-20251001"
+
+# Routing rules: map target_model strings to endpoint keys
+# The gateway resolves which endpoint to call based on these prefixes.
+routing_rules:
+  - prefix: "gpt-"
+    endpoint: openai
+  - prefix: "claude-"
+    endpoint: anthropic
+  - default: ollama

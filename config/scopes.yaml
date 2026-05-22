@@ -1,0 +1,51 @@
+# Scope resolution rules.
+# When a request arrives, the gateway walks these rules in order
+# and uses the first match to determine memory namespaces to search.
+
+# Priority order for namespace retrieval (applied for every request):
+retrieval_priority:
+  - project        # most specific — matches "project:<name>" if cwd is set
+  - app            # "app:<app_id>"
+  - global:work    # general work context
+  - global:personal  # only if query is flagged personal or explicitly requested
+
+# Namespace definitions
+namespaces:
+  global:personal:
+    description: "Long-term personal preferences, goals, and private context"
+    access: explicit_only   # never searched unless scope includes this explicitly
+    privacy_sensitive: true
+
+  global:work:
+    description: "Work habits, team context, recurring decisions, cross-project patterns"
+    access: always
+    privacy_sensitive: false
+
+  project:
+    description: "Per-project entities, architecture, tasks, files — namespaced as project:<repo-name>"
+    access: when_cwd_present
+    privacy_sensitive: false
+
+  app:
+    description: "Tool-specific context, settings, usage patterns — namespaced as app:<app_id>"
+    access: always
+    privacy_sensitive: false
+
+  session:
+    description: "Short-term session memory — not persisted to the graph"
+    access: always
+    privacy_sensitive: false
+    ephemeral: true
+
+# Rules for auto-detecting project scope from cwd
+project_scope_detection:
+  # Use git root basename as project name if available
+  prefer_git_root: true
+  # Fallback: use basename of cwd
+  fallback: basename
+  # Known project paths (optional explicit mapping)
+  known_projects: {}
+  # Example:
+  # known_projects:
+  #   /Users/ramakrishna/Developer/aimkgg: ai-memory-gateway
+  #   /Users/ramakrishna/Developer/some-other-project: other-project

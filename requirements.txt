@@ -1,0 +1,35 @@
+# Gateway
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+httpx>=0.27.0
+
+# Graph memory
+# Note: graphiti-core requires tenacity<9.0.0 — do not pin tenacity separately
+graphiti-core>=0.3.16
+
+# Database
+neo4j>=5.20.0
+aiosqlite>=0.20.0
+
+# Data validation
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+
+# Embeddings — handled by Ollama (nomic-embed-text) via httpx; no extra deps needed.
+# To pull the model:  ollama pull nomic-embed-text
+
+# Config
+PyYAML>=6.0.0
+python-dotenv>=1.0.0
+
+# MCP server (connector)
+mcp>=1.3.0
+
+# Utilities
+# tenacity version is constrained by graphiti-core — let it resolve automatically
+structlog>=24.0.0
+rich>=13.0.0
+
+# Dev / test
+pytest>=8.0.0
+pytest-asyncio>=0.24.0
