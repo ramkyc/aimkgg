@@ -2,6 +2,8 @@
 
 > **Every AI conversation on your Mac, remembered forever — and injected automatically into every future one.**
 
+![aimkgg overview — the AI amnesia problem and the local gateway solution](docs/aimkgg_overview.png)
+
 A local-first, privacy-preserving memory layer that sits between you and all the AI tools you use. It captures every conversation, extracts structured knowledge into a Neo4j graph, and injects the right context into every new prompt — so no model ever starts from scratch again.
 
 All data stays on your machine. No cloud. No subscriptions. No data leaving your Mac.
