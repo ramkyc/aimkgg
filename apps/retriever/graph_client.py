@@ -94,7 +94,7 @@ class GraphClient:
             self._llm_client = llm_client or OpenAIGenericClient(
                 config=LLMConfig(
                     api_key="ollama",          # Ollama ignores the key but the field is required
-                    model=os.environ.get("EXTRACTION_MODEL", "qwen2.5:7b"),
+                    model=os.environ.get("EXTRACTION_MODEL", "mistral:7b"),
                     base_url=ollama_v1,
                 )
             )

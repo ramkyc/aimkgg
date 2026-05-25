@@ -25,8 +25,8 @@ Usage
   # Force re-import every session (clears the state file first)
   python scripts/import_cowork_sessions.py --reset
 
-  # Point at a non-default projects directory
-  python scripts/import_cowork_sessions.py --sessions-dir /path/to/.claude/projects
+  # Override the default scan directories
+  python scripts/import_cowork_sessions.py --sessions-dir ~/.claude/projects ~/Library/Application\ Support/Claude/local-agent-mode-sessions
 """
 
 from __future__ import annotations
@@ -201,15 +201,28 @@ def parse_jsonl(path: Path) -> dict:
 
 # ── Session discovery ──────────────────────────────────────────────────────────
 
-def find_jsonl_files(sessions_dir: Path, since: datetime | None) -> list[Path]:
-    """Return all *.jsonl files under sessions_dir, optionally filtered by mtime."""
+def find_jsonl_files(sessions_dirs: list[Path], since: datetime | None) -> list[Path]:
+    """Return all *.jsonl files under each sessions_dir, optionally filtered by mtime.
+    Excludes Cowork working-file subdirectories (outputs/, uploads/)."""
+    EXCLUDED_PARTS = {"outputs", "uploads"}
+    seen_stems: set[str] = set()
     files = []
-    for p in sessions_dir.rglob("*.jsonl"):
-        if since is not None:
-            mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
-            if mtime < since:
+    for sessions_dir in sessions_dirs:
+        if not sessions_dir.exists():
+            continue
+        for p in sessions_dir.rglob("*.jsonl"):
+            # Skip working-file directories that Cowork writes during sessions
+            if any(part in EXCLUDED_PARTS for part in p.parts):
                 continue
-        files.append(p)
+            # Deduplicate by stem in case both dirs somehow have the same session
+            if p.stem in seen_stems:
+                continue
+            seen_stems.add(p.stem)
+            if since is not None:
+                mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
+                if mtime < since:
+                    continue
+            files.append(p)
     # Sort oldest → newest so state is updated in chronological order
     files.sort(key=lambda p: p.stat().st_mtime)
     return files
@@ -249,9 +262,16 @@ def main() -> None:
         epilog          = __doc__,
     )
     parser.add_argument(
-        "--sessions-dir", type=Path,
-        default=Path.home() / ".claude" / "projects",
-        help="Directory containing Cowork JSONL session files (default: ~/.claude/projects)",
+        "--sessions-dir", type=Path, nargs="+",
+        default=[
+            Path.home() / ".claude" / "projects",
+            Path.home() / "Library" / "Application Support" / "Claude" / "local-agent-mode-sessions",
+        ],
+        help=(
+            "One or more directories to scan for Cowork JSONL session files. "
+            "Default: ~/.claude/projects  AND  "
+            "~/Library/Application Support/Claude/local-agent-mode-sessions"
+        ),
     )
     parser.add_argument(
         "--scope", default=DEFAULT_SCOPE,
@@ -275,10 +295,15 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    sessions_dir = args.sessions_dir.expanduser()
-    if not sessions_dir.exists():
-        print(f"ERROR: sessions directory not found: {sessions_dir}", file=sys.stderr)
+    # Normalise --sessions-dir: always a list of expanded Paths (skip missing ones)
+    sessions_dirs = [p.expanduser() for p in args.sessions_dir]
+    existing_dirs = [p for p in sessions_dirs if p.exists()]
+    if not existing_dirs:
+        print(f"ERROR: none of the sessions directories exist: {sessions_dirs}", file=sys.stderr)
         sys.exit(1)
+    for p in sessions_dirs:
+        if not p.exists():
+            print(f"  WARNING: sessions directory not found (skipping): {p}", file=sys.stderr)
 
     # ── State ──────────────────────────────────────────────────────────────────
     if args.reset:
@@ -289,10 +314,10 @@ def main() -> None:
 
     # ── Discover files ─────────────────────────────────────────────────────────
     since = (datetime.now(timezone.utc) - timedelta(days=args.days)) if args.days else None
-    all_files = find_jsonl_files(sessions_dir, since)
+    all_files = find_jsonl_files(existing_dirs, since)
     new_files  = [f for f in all_files if f.stem not in imported]
 
-    print(f"Sessions directory : {sessions_dir}")
+    print(f"Sessions directories: {', '.join(str(p) for p in existing_dirs)}")
     print(f"Total JSONL files  : {len(all_files)}")
     print(f"Already imported   : {len(imported)}")
     print(f"New to process     : {len(new_files)}")

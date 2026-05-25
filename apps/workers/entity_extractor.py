@@ -6,7 +6,8 @@ raw conversation turn. Returns an ExtractionResult that the extraction worker
 then writes to Graphiti.
 
 The extraction prompt is deliberately compact so it works well with small models
-(qwen2.5:7b, llama3.2:3b). For best results, use a 7B+ instruct model.
+(mistral:7b, llama3.2:3b). For best results, use a 7B+ instruct model.
+Configure via EXTRACTION_MODEL in .env (default: mistral:7b).
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ from schemas.graph import (
 
 logger = logging.getLogger(__name__)
 
-_EXTRACTION_MODEL = os.environ.get("EXTRACTION_MODEL", "qwen2.5:7b")
+_EXTRACTION_MODEL = os.environ.get("EXTRACTION_MODEL", "mistral:7b")
 _OLLAMA_HOST = os.environ.get("OLLAMA_REAL_HOST", "http://localhost:11434")
 
 _EXTRACTION_PROMPT = """\
