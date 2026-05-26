@@ -26,8 +26,21 @@ Environment variables:
   GATEWAY_URL             default: http://localhost:9000
   WATCHER_POLL_INTERVAL   seconds between polls, default: 30
   HERMES_HOME             default: ~/.hermes
-  HERMES_SCOPE            default: global:work
-  OPENCODE_SCOPE          default: global:work
+  HERMES_SCOPE            default: global:work (used if session table has no path)
+  OPENCODE_SCOPE          default: global:work (used if session table has no path)
+  CODEX_SCOPE             default: global:work (used if threads table has no cwd)
+
+Scope inference:
+  For Opencode, the watcher queries the session table for a workspace path column
+  (tries: path, cwd, workspace, directory, working_dir).  If found, each session's
+  scope is inferred from its path using the ~/Developer/<project>/ convention,
+  so turns from different projects land in their correct namespaces automatically.
+  Falls back to OPENCODE_SCOPE when the column is absent (older Opencode builds).
+
+  For Codex, the watcher reads the cwd column from the threads table (added in
+  Codex ≥ 0.130).  Falls back to CODEX_SCOPE for older builds.
+
+  Hermes currently uses a fixed HERMES_SCOPE (sessions table schema varies by build).
 """
 
 from __future__ import annotations
@@ -68,17 +81,78 @@ CODEX_HOME      = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex"))
 CODEX_STATE_DB  = CODEX_HOME / "state_5.sqlite"
 CODEX_SCOPE     = os.environ.get("CODEX_SCOPE", "global:work")
 
+
+# ── CWD-based scope inference ──────────────────────────────────────────────────
+
+def _scope_from_path(path_str: str | None, default: str = "global:work") -> str:
+    """
+    Infer memory scope from a filesystem path.
+
+    Looks for a ~/Developer/<project>/ segment and returns project:<project>.
+    Falls back to *default* when the pattern is not found (e.g. the path does
+    not pass through a Developer directory).
+
+    Examples:
+      /Users/alice/Developer/myapp/src  → project:myapp
+      /home/alice/Developer/aimkgg      → project:aimkgg
+      /tmp/scratch                      → default
+    """
+    if not path_str:
+        return default
+    try:
+        parts = Path(path_str).parts
+        for i, part in enumerate(parts):
+            if part == "Developer" and i + 1 < len(parts):
+                project = parts[i + 1]
+                if project and not project.startswith("."):
+                    return f"project:{project}"
+    except Exception:
+        pass
+    return default
+
+
+def _query_opencode_scope_map(
+    conn: sqlite3.Connection,
+    session_ids: list[str],
+) -> dict[str, str]:
+    """
+    Try to build a {session_id: scope} map from the Opencode session table.
+
+    Attempts several table/column name combinations that have appeared across
+    Opencode versions.  Returns an empty dict if the table or column is absent
+    (caller falls back to OPENCODE_SCOPE env var).
+    """
+    if not session_ids:
+        return {}
+    placeholders = ",".join("?" * len(session_ids))
+    for table in ("session", "sessions"):
+        for col in ("path", "cwd", "workspace", "directory", "working_dir"):
+            try:
+                rows = conn.execute(
+                    f"SELECT id, {col} FROM {table} WHERE id IN ({placeholders})",
+                    session_ids,
+                ).fetchall()
+                return {
+                    str(r[0]): _scope_from_path(str(r[1]) if r[1] else None, OPENCODE_SCOPE)
+                    for r in rows
+                }
+            except sqlite3.OperationalError:
+                continue
+    return {}
+
 # ── Logging ────────────────────────────────────────────────────────────────────
 
 (_ROOT / "logs").mkdir(parents=True, exist_ok=True)
 
+# Single handler: stdout only.
+# When run under launchd the plist redirects stdout → logs/watcher.log, so
+# no FileHandler is needed here — adding one would cause every line to appear
+# twice (once from this handler, once captured from stdout by launchd).
+# When run manually from a terminal, output goes straight to the screen.
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-    handlers=[
-        logging.FileHandler(_ROOT / "logs" / "watcher.log"),
-        logging.StreamHandler(sys.stdout),
-    ],
+    handlers=[logging.StreamHandler(sys.stdout)],
 )
 logger = logging.getLogger("aimkgg.watcher")
 
@@ -240,7 +314,9 @@ def _opencode_text(data_json: str | None, message_id: str, parts_by_msg: dict) -
     return ""
 
 
-def extract_opencode_turns(db_path: Path, last_id: int) -> tuple[list[dict], int]:
+def extract_opencode_turns(
+    db_path: Path, last_id: int
+) -> tuple[list[dict], int, dict[str, str]]:
     """
     Read new rows from Opencode opencode.db since last_id.
 
@@ -251,7 +327,10 @@ def extract_opencode_turns(db_path: Path, last_id: int) -> tuple[list[dict], int
     role is inside data JSON: data->>'role'  (not a direct column)
     Parts use {"type": "text", "text": "..."} format inside their data JSON.
 
-    Returns (turns, new_last_id).
+    Returns (turns, new_last_id, scope_map) where scope_map is a
+    {session_id: scope} dict built by querying the session table for the
+    workspace path.  If the session table or path column is absent the dict
+    is empty and callers fall back to OPENCODE_SCOPE.
     """
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
@@ -294,15 +373,19 @@ def extract_opencode_turns(db_path: Path, last_id: int) -> tuple[list[dict], int
                 except sqlite3.OperationalError:
                     pass  # part table may not exist in all versions
 
+            # Build scope map while connection is still open
+            session_ids = list({r["session_id"] for r in (msg_rows or []) if r["session_id"]})
+            scope_map = _query_opencode_scope_map(conn, session_ids)
+
         finally:
             conn.close()
 
     except sqlite3.OperationalError as exc:
         logger.warning("Opencode DB read error (%s): %s", db_path, exc)
-        return [], last_id
+        return [], last_id, {}
 
     if not msg_rows:
-        return [], last_id
+        return [], last_id, {}
 
     messages: list[dict] = []
     highest_rowid = last_id
@@ -330,15 +413,17 @@ def extract_opencode_turns(db_path: Path, last_id: int) -> tuple[list[dict], int
     if not messages:
         # Saw rows but none were user/assistant text — still advance rowid
         # so we don't re-scan them every poll
-        return [], highest_rowid
+        return [], highest_rowid, scope_map
 
     turns, new_id = pair_messages(messages)
     new_last_id = max(highest_rowid, new_id)
 
     if turns:
         logger.debug("Opencode: %d new turn(s) from %d raw messages", len(turns), len(msg_rows))
+        if scope_map:
+            logger.debug("Opencode: resolved %d session scope(s) from DB", len(scope_map))
 
-    return turns, new_last_id
+    return turns, new_last_id, scope_map
 
 
 # ── Codex extraction ──────────────────────────────────────────────────────────
@@ -417,12 +502,21 @@ def extract_codex_turns(
         conn = sqlite3.connect(f"file:{state_db}?mode=ro", uri=True)
         conn.row_factory = sqlite3.Row
         try:
-            rows = conn.execute(
-                "SELECT id, rollout_path, updated_at FROM threads "
-                "WHERE updated_at > ? AND archived = 0 "
-                "ORDER BY updated_at ASC",
-                (last_ts,),
-            ).fetchall()
+            # Try to include cwd column if it exists (Codex >= 0.130-ish)
+            try:
+                rows = conn.execute(
+                    "SELECT id, rollout_path, updated_at, cwd FROM threads "
+                    "WHERE updated_at > ? AND archived = 0 "
+                    "ORDER BY updated_at ASC",
+                    (last_ts,),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                rows = conn.execute(
+                    "SELECT id, rollout_path, updated_at FROM threads "
+                    "WHERE updated_at > ? AND archived = 0 "
+                    "ORDER BY updated_at ASC",
+                    (last_ts,),
+                ).fetchall()
         finally:
             conn.close()
     except sqlite3.OperationalError as exc:
@@ -440,6 +534,8 @@ def extract_codex_turns(
         new_ts  = max(new_ts, int(row["updated_at"]))
         sid     = row["id"]
         rollout = Path(row["rollout_path"])
+        # cwd column present in newer Codex builds; absent in older ones
+        cwd     = row["cwd"] if "cwd" in row.keys() else None
 
         if not rollout.exists():
             continue
@@ -449,11 +545,15 @@ def extract_codex_turns(
         fresh     = all_turns[already:]
 
         if fresh:
+            # Attach cwd to each turn so run_once can resolve the scope
+            if cwd:
+                for t in fresh:
+                    t["cwd"] = cwd
             new_turns.extend(fresh)
             updated_seen[sid] = already + len(fresh)
             logger.debug(
-                "Codex: session %s — %d total turn(s), %d new",
-                sid[:20], len(all_turns), len(fresh),
+                "Codex: session %s — %d total turn(s), %d new  cwd=%s",
+                sid[:20], len(all_turns), len(fresh), cwd or "(unknown)",
             )
 
     return new_turns, new_ts, updated_seen
@@ -574,11 +674,23 @@ async def run_once(
     opencode_db = find_opencode_db()
     if opencode_db:
         last_id = state.get("opencode", {}).get("last_id", 0)
-        turns, new_id = extract_opencode_turns(opencode_db, last_id)
+        turns, new_id, scope_map = extract_opencode_turns(opencode_db, last_id)
         if turns:
-            ok = await post_turns(turns, "opencode", OPENCODE_SCOPE, client, dry_run=dry_run)
-            if ok:
-                state.setdefault("opencode", {})["last_id"]  = new_id
+            # Group by inferred scope so each project's turns land in the right namespace
+            by_scope: dict[str, list[dict]] = {}
+            for t in turns:
+                sid   = str(t.get("session_id", ""))
+                scope = scope_map.get(sid, OPENCODE_SCOPE)
+                by_scope.setdefault(scope, []).append(t)
+
+            all_ok = True
+            for scope, scope_turns in by_scope.items():
+                ok = await post_turns(scope_turns, "opencode", scope, client, dry_run=dry_run)
+                if not ok:
+                    all_ok = False
+
+            if all_ok:
+                state.setdefault("opencode", {})["last_id"] = new_id
                 state["opencode"]["last_run"] = now
     else:
         logger.debug("Opencode DB not found in candidate paths")
@@ -590,8 +702,20 @@ async def run_once(
         sessions     = codex_state.get("sessions", {})
         turns, new_ts, new_sessions = extract_codex_turns(CODEX_STATE_DB, last_ts, sessions)
         if turns:
-            ok = await post_turns(turns, "codex", CODEX_SCOPE, client, dry_run=dry_run)
-            if ok:
+            # Group by inferred scope (from cwd field attached during extraction)
+            by_scope_c: dict[str, list[dict]] = {}
+            for t in turns:
+                cwd   = t.pop("cwd", None)   # remove before POST — not a gateway field
+                scope = _scope_from_path(cwd, CODEX_SCOPE)
+                by_scope_c.setdefault(scope, []).append(t)
+
+            all_ok = True
+            for scope, scope_turns in by_scope_c.items():
+                ok = await post_turns(scope_turns, "codex", scope, client, dry_run=dry_run)
+                if not ok:
+                    all_ok = False
+
+            if all_ok:
                 state["codex"] = {
                     "last_ts":  new_ts,
                     "sessions": new_sessions,

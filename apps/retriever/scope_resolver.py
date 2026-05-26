@@ -69,37 +69,47 @@ def resolve_namespaces(
     """
     Return an ordered list of Graphiti group_ids to query for this request.
 
-    Priority:
-      1. project:<name>        (if cwd resolves to a project)
-      2. app:<app_id>
-      3. global:work
+    Scoping rules:
+    ──────────────
+    Explicit project scope (scope="project:<name>"):
+        Search ONLY that project namespace.
+        global:work is deliberately excluded to prevent cross-project
+        contamination (e.g. trading-bot facts bleeding into aimkgg queries).
+
+    No explicit project scope (scope="global:work" or omitted):
+        Try to infer project from cwd; also include global:work as
+        broader context. This is the Ollama CLI path.
+
+    Personal scope (scope="global:personal" / "personal:*"):
+        Search global:personal only.
     """
     scope_cfg, apps_cfg = _load_config()
     namespaces: list[str] = []
 
-    # Detect personal-only mode — project resolution must NOT fire in this case.
     is_personal = scope in ("global:personal", "personal") or scope.startswith("personal:")
+    explicit_project = scope.startswith("project:")
 
-    # 1. Project scope — always honour an explicitly passed project scope,
-    #    then try to resolve from cwd ONLY when we are NOT in personal-only mode.
-    if scope.startswith("project:"):
+    if is_personal:
+        # Personal-only: no project, no global:work
+        namespaces.append("global:personal")
+
+    elif explicit_project:
+        # Caller named a specific project — stay within it.
+        # Do NOT add global:work; cross-project facts are contamination here.
         namespaces.append(scope)
-    if not is_personal:
+
+    else:
+        # No explicit project scope — infer from cwd and include global:work.
         project_name = resolve_project_name(cwd, scope_cfg)
-        if project_name and f"project:{project_name}" not in namespaces:
+        if project_name:
             namespaces.append(f"project:{project_name}")
-
-    # 2. App scope
-    if app_id and app_id != "unknown":
-        namespaces.append(f"app:{app_id}")
-
-    # 3. Global work scope (always included unless personal-only)
-    if not is_personal:
         namespaces.append("global:work")
 
-    # 4. Personal scope only if explicitly requested
-    if is_personal:
-        namespaces.append("global:personal")
+    # App scope appended last (usually sparse, lower priority)
+    if app_id and app_id not in ("unknown", "admin-probe") and not is_personal:
+        app_ns = f"app:{app_id}"
+        if app_ns not in namespaces:
+            namespaces.append(app_ns)
 
     # Deduplicate while preserving order
     seen: set[str] = set()

@@ -35,7 +35,13 @@ CREATE TABLE IF NOT EXISTS events (
   model_used      TEXT,
   attachments     TEXT DEFAULT '[]',
   tags            TEXT DEFAULT '[]',
-  extracted       INTEGER DEFAULT 0
+  extracted       INTEGER DEFAULT 0,
+  request_type    TEXT,
+  mem_facts       INTEGER DEFAULT 0,
+  mem_nodes       INTEGER DEFAULT 0,
+  mem_episodes    INTEGER DEFAULT 0,
+  mem_snippets    INTEGER DEFAULT 0,
+  retrieval_ms    INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -61,11 +67,31 @@ class TranscriptStore:
         Path(self._path).parent.mkdir(parents=True, exist_ok=True)
 
     async def initialise(self) -> None:
-        """Create tables and indexes if they don't exist."""
+        """Create tables and indexes if they don't exist, then run column migrations."""
         async with aiosqlite.connect(self._path) as conn:
             await conn.executescript(_SCHEMA_SQL)
+            await self._migrate_columns(conn)
             await conn.commit()
         logger.info("TranscriptStore initialised at %s", self._path)
+
+    async def _migrate_columns(self, conn) -> None:
+        """
+        Add new columns to the events table for existing databases.
+        Uses try/except because SQLite has no 'ADD COLUMN IF NOT EXISTS'.
+        """
+        new_columns = [
+            ("request_type",  "TEXT"),
+            ("mem_facts",     "INTEGER DEFAULT 0"),
+            ("mem_nodes",     "INTEGER DEFAULT 0"),
+            ("mem_episodes",  "INTEGER DEFAULT 0"),
+            ("mem_snippets",  "INTEGER DEFAULT 0"),
+            ("retrieval_ms",  "INTEGER"),
+        ]
+        for col, typedef in new_columns:
+            try:
+                await conn.execute(f"ALTER TABLE events ADD COLUMN {col} {typedef}")
+            except Exception:
+                pass  # Column already exists — safe to ignore
 
     async def save_event(self, record: EventRecord) -> None:
         """Insert a new event row."""
@@ -75,8 +101,9 @@ class TranscriptStore:
                 INSERT OR IGNORE INTO events (
                   event_id, timestamp, user_id, agent_id, app_id,
                   session_id, conversation_id, scope, cwd,
-                  prompt, response, model_used, attachments, tags, extracted
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  prompt, response, model_used, attachments, tags, extracted,
+                  request_type, mem_facts, mem_nodes, mem_episodes, mem_snippets, retrieval_ms
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.event_id,
@@ -94,6 +121,12 @@ class TranscriptStore:
                     json.dumps(record.attachments),
                     json.dumps(record.tags),
                     int(record.extracted),
+                    record.request_type,
+                    record.mem_facts,
+                    record.mem_nodes,
+                    record.mem_episodes,
+                    record.mem_snippets,
+                    record.retrieval_ms,
                 ),
             )
             await conn.commit()
@@ -217,6 +250,52 @@ class TranscriptStore:
         if deleted:
             logger.info("Pruned %d old extracted event(s) older than %d days", deleted, older_than_days)
         return deleted
+
+    async def get_recent_injections(
+        self,
+        limit: int = 30,
+        scope: str | None = None,
+    ) -> list[dict]:
+        """
+        Return recent /chat and /retrieve events with injection quality stats.
+        These are the events where memory context was actually retrieved and
+        injected into a model prompt.
+        """
+        conditions = ["retrieval_ms IS NOT NULL"]
+        params: list = []
+        if scope:
+            conditions.append("scope = ?")
+            params.append(scope)
+        where = "WHERE " + " AND ".join(conditions)
+        sql = (
+            f"SELECT event_id, timestamp, app_id, scope, request_type, "
+            f"SUBSTR(prompt, 1, 120) as prompt_preview, "
+            f"mem_facts, mem_nodes, mem_episodes, mem_snippets, retrieval_ms, extracted "
+            f"FROM events {where} ORDER BY timestamp DESC LIMIT ?"
+        )
+        params.append(limit)
+        async with aiosqlite.connect(self._path) as conn:
+            conn.row_factory = aiosqlite.Row
+            rows = await (await conn.execute(sql, params)).fetchall()
+        return [
+            {
+                "event_id": r["event_id"],
+                "timestamp": r["timestamp"],
+                "app": r["app_id"] or "(unknown)",
+                "scope": r["scope"] or "(none)",
+                "request_type": r["request_type"] or "chat",
+                "prompt_preview": r["prompt_preview"],
+                "mem_facts": r["mem_facts"] or 0,
+                "mem_nodes": r["mem_nodes"] or 0,
+                "mem_episodes": r["mem_episodes"] or 0,
+                "mem_snippets": r["mem_snippets"] or 0,
+                "retrieval_ms": r["retrieval_ms"],
+                "total_injected": (r["mem_facts"] or 0) + (r["mem_nodes"] or 0)
+                                  + (r["mem_episodes"] or 0) + (r["mem_snippets"] or 0),
+                "extracted": bool(r["extracted"]),
+            }
+            for r in rows
+        ]
 
     async def get_admin_stats(self) -> dict:
         """

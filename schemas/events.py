@@ -108,6 +108,13 @@ class EventRecord(BaseModel):
     attachments: list[Any] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     extracted: bool = False
+    # Injection telemetry — set only for /chat and /retrieve requests
+    request_type: str | None = None          # "chat" | "retrieve" | "ingest" | None
+    mem_facts: int = 0                        # facts injected into context
+    mem_nodes: int = 0                        # entity nodes injected
+    mem_episodes: int = 0                     # episode summaries injected
+    mem_snippets: int = 0                     # transcript snippets injected
+    retrieval_ms: int | None = None           # None = not a retrieval request
 
     model_config = ConfigDict(from_attributes=True)
 

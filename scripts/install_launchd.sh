@@ -301,12 +301,18 @@ cat > "${PPLX_PLIST}" << PLIST
 </plist>
 PLIST
 
+# ── Copy db-watcher plist (static, hardcoded paths) ───────────────────────────
+WATCHER_PLIST="${LAUNCH_AGENTS}/com.aimkgg.db-watcher.plist"
+cp "${PROJECT_ROOT}/launchd/com.aimkgg.db-watcher.plist" "${WATCHER_PLIST}"
+echo "Copied com.aimkgg.db-watcher.plist to ${LAUNCH_AGENTS}"
+
 # ── Unload existing agents (suppress errors if not loaded) ────────────────────
 launchctl unload "${NEO4J_PLIST}"       2>/dev/null || true
 launchctl unload "${GATEWAY_PLIST}"     2>/dev/null || true
 launchctl unload "${COWORK_PLIST}"      2>/dev/null || true
 launchctl unload "${GRAPHIFY_PLIST}"    2>/dev/null || true
 launchctl unload "${PPLX_PLIST}"        2>/dev/null || true
+launchctl unload "${WATCHER_PLIST}"     2>/dev/null || true
 
 # ── Load all agents ───────────────────────────────────────────────────────────
 echo "Loading com.aimkgg.neo4j…"
@@ -314,6 +320,9 @@ launchctl load "${NEO4J_PLIST}"
 
 echo "Loading com.aimkgg.gateway…"
 launchctl load "${GATEWAY_PLIST}"
+
+echo "Loading com.aimkgg.db-watcher…"
+launchctl load "${WATCHER_PLIST}"
 
 echo "Loading com.aimkgg.cowork-import…"
 launchctl load "${COWORK_PLIST}"
@@ -327,24 +336,28 @@ launchctl load "${PPLX_PLIST}"
 echo ""
 echo "✓  aimkgg launchd agents installed and loaded."
 echo ""
-echo "   Agents:"
-echo "     com.aimkgg.neo4j            — one-shot at login (Docker manages the container)"
-echo "     com.aimkgg.gateway          — persistent, auto-restarts on crash"
+echo "   Core agents:"
+echo "     com.aimkgg.neo4j            — one-shot at login (starts Neo4j Docker container)"
+echo "     com.aimkgg.gateway          — persistent, auto-restarts on crash (port 9000)"
+echo "     com.aimkgg.db-watcher       — persistent, polls Hermes/Opencode/Codex every 30s"
 echo "     com.aimkgg.cowork-import    — at every login, imports new Cowork sessions"
+echo ""
+echo "   Auxiliary agents:"
 echo "     com.aimkgg.graphify-import  — WatchPaths on GRAPH_REPORT.md, fires on graphify rebuild"
 echo "     com.aimkgg.perplexity-reminder — 1st of each month, reminds you to export Perplexity"
 echo ""
 echo "   Logs:"
 echo "     ${LOG_DIR}/neo4j-launchd.log"
 echo "     ${LOG_DIR}/gateway-launchd.log"
+echo "     ${LOG_DIR}/watcher.log"
 echo "     ${LOG_DIR}/cowork-import.log"
 echo "     ${LOG_DIR}/graphify-import.log"
-echo "     ${LOG_DIR}/perplexity-reminder.log"
 echo ""
-echo "   Useful commands:"
-echo "     launchctl list | grep aimkgg                    # check status"
-echo "     launchctl start com.aimkgg.cowork-import        # trigger import now"
-echo "     launchctl start com.aimkgg.graphify-import      # trigger graphify import now"
-echo "     launchctl start com.aimkgg.perplexity-reminder  # trigger reminder now"
-echo "     launchctl stop  com.aimkgg.gateway              # stop gateway"
-echo "     bash scripts/uninstall_launchd.sh               # remove all agents"
+echo "   Manage everything:"
+echo "     ./scripts/aimkgg.sh status   # check all services"
+echo "     ./scripts/aimkgg.sh restart  # force-restart all core services"
+echo "     ./scripts/aimkgg.sh logs     # tail gateway log"
+echo ""
+echo "   Or use launchctl directly:"
+echo "     launchctl list | grep aimkgg"
+echo "     bash scripts/uninstall_launchd.sh   # remove all agents"

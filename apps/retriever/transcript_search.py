@@ -111,12 +111,18 @@ class TranscriptSearch:
         self, query: str, scope: str | None, limit: int
     ) -> list[str]:
         # ── 1. Load corpus from SQLite ─────────────────────────────────────────
+        # Exclude retrieve-only events: they contain the probe/MCP query text
+        # itself, which causes the snippet search to return the query as its
+        # own top result (feedback loop).
         conn = self._get_connection()
         try:
-            sql = "SELECT event_id, prompt, response FROM events"
+            sql = (
+                "SELECT event_id, prompt, response FROM events "
+                "WHERE (request_type IS NULL OR request_type != 'retrieve')"
+            )
             params: list = []
             if scope:
-                sql += " WHERE scope = ?"
+                sql += " AND scope = ?"
                 params.append(scope)
             sql += f" ORDER BY timestamp DESC LIMIT {_CORPUS_LIMIT}"
             rows = conn.execute(sql, params).fetchall()
@@ -165,9 +171,12 @@ class TranscriptSearch:
                 params: list = []
                 for kw in keywords:
                     params += [f"%{kw}%", f"%{kw}%"]
+                base = "(request_type IS NULL OR request_type != 'retrieve')"
                 if scope:
-                    conditions = f"scope = ? AND ({conditions})"
+                    conditions = f"{base} AND scope = ? AND ({conditions})"
                     params = [scope] + params
+                else:
+                    conditions = f"{base} AND ({conditions})"
                 sql = (
                     f"SELECT prompt, response FROM events "
                     f"WHERE {conditions} ORDER BY timestamp DESC LIMIT {limit}"

@@ -222,25 +222,48 @@ class GraphClient:
         group_ids: list[str],
         limit: int = 6,
     ) -> list[dict]:
-        """Return entity/node dicts relevant to the query."""
+        """Return entity/node dicts relevant to the query.
+
+        Uses search_() with NodeSearchConfig so we get actual EntityNode
+        objects (people, tools, concepts) rather than EntityEdge objects
+        (relationship types like HAS_COMMENTARY) which graphiti.search()
+        returns by default.
+        """
         if not self._graphiti:
             return []
         try:
-            results = await self._graphiti.search(
-                query=query,
-                group_ids=[_sanitize_group_id(g) for g in group_ids],
-                num_results=limit,
+            from graphiti_core.search.search_config import (
+                NodeSearchConfig,
+                NodeSearchMethod,
+                NodeReranker,
+                SearchConfig,
             )
+            config = SearchConfig(
+                node_config=NodeSearchConfig(
+                    search_methods=[
+                        NodeSearchMethod.cosine_similarity,
+                        NodeSearchMethod.bm25,
+                    ],
+                    reranker=NodeReranker.rrf,
+                ),
+                limit=limit,
+            )
+            results = await self._graphiti.search_(
+                query=query,
+                config=config,
+                group_ids=[_sanitize_group_id(g) for g in group_ids],
+            )
+            nodes = results.nodes or []
             return [
                 {
-                    "node_id": str(getattr(r, "uuid", "")),
-                    "node_type": type(r).__name__ or "Entity",
-                    "name": getattr(r, "name", str(r)),
-                    "summary": getattr(r, "summary", None),
-                    "group_id": getattr(r, "group_id", ""),
-                    "confidence": float(getattr(r, "confidence", 1.0)),
+                    "node_id": str(getattr(n, "uuid", "")),
+                    "node_type": getattr(n, "node_type", type(n).__name__) or "Entity",
+                    "name": getattr(n, "name", str(n)),
+                    "summary": getattr(n, "summary", None),
+                    "group_id": getattr(n, "group_id", ""),
+                    "confidence": float(getattr(n, "confidence", 1.0)),
                 }
-                for r in (results or [])
+                for n in nodes
             ]
         except Exception as exc:
             logger.error("search_nodes failed: %s", exc)
@@ -250,10 +273,56 @@ class GraphClient:
         self,
         group_id: str,
         last_n: int = 5,
+        query: str | None = None,
     ) -> list[dict]:
-        """Return the N most recent episodes from the given namespace."""
+        """
+        Return up to last_n episodes from the given namespace.
+
+        When *query* is provided, episodes are ranked by BM25 relevance to the
+        query text (using Graphiti's search_() API with EpisodeSearchConfig).
+        When no query is given, falls back to plain recency ordering.
+        """
         if not self._graphiti:
             return []
+
+        # ── Relevance path ─────────────────────────────────────────────────────
+        if query:
+            try:
+                from graphiti_core.search.search_config import (
+                    EpisodeSearchConfig,
+                    EpisodeSearchMethod,
+                    EpisodeReranker,
+                    SearchConfig,
+                )
+                config = SearchConfig(
+                    episode_config=EpisodeSearchConfig(
+                        search_methods=[EpisodeSearchMethod.bm25],
+                        reranker=EpisodeReranker.rrf,
+                    ),
+                    limit=last_n,
+                )
+                results = await self._graphiti.search_(
+                    query=query,
+                    config=config,
+                    group_ids=[_sanitize_group_id(group_id)],
+                )
+                episodes = results.episodes or []
+                if episodes:
+                    return [
+                        {
+                            "episode_id": str(getattr(ep, "uuid", "")),
+                            "summary": getattr(ep, "content", getattr(ep, "summary", str(ep))),
+                            "group_id": group_id,
+                            "timestamp": str(getattr(ep, "valid_at", getattr(ep, "created_at", ""))),
+                        }
+                        for ep in episodes
+                    ]
+                # If BM25 returned nothing, fall through to recency fallback below
+                logger.debug("BM25 episode search returned 0 results for query — falling back to recency")
+            except Exception as exc:
+                logger.warning("get_episodes (relevance path) failed, falling back to recency: %s", exc)
+
+        # ── Recency fallback (no query, or BM25 returned nothing) ──────────────
         try:
             episodes = await self._graphiti.retrieve_episodes(
                 reference_time=datetime.now(timezone.utc),

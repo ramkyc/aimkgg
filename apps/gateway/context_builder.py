@@ -38,6 +38,10 @@ _MAX_CHARS = _MAX_CONTEXT_TOKENS * _CHARS_PER_TOKEN
 _DECAY_DAYS = int(os.environ.get("MEMORY_DECAY_DAYS", 90))
 _DECAY_FLOOR = 0.30    # minimum effective confidence after full decay
 
+# Facts whose *effective* confidence falls below this threshold are silently
+# dropped — they are noise relative to the current query.
+_MIN_FACT_CONFIDENCE = float(os.environ.get("MIN_FACT_CONFIDENCE", "0.35"))
+
 
 # ── Decay & hygiene helpers ────────────────────────────────────────────────────
 
@@ -113,7 +117,12 @@ def build_context_block(packet: ContextPacket) -> tuple[str, MemoryContextStats]
 
     # ── 1. Known facts ─────────────────────────────────────────────────────────
     # Apply contradiction resolution + age decay before consuming budget.
+    # Drop facts below the minimum confidence threshold (likely off-topic noise).
     valid_facts = _filter_valid_facts(packet.facts)
+    valid_facts = [
+        f for f in valid_facts
+        if _effective_confidence(f.confidence, f.valid_at) >= _MIN_FACT_CONFIDENCE
+    ]
     valid_facts.sort(
         key=lambda f: _effective_confidence(f.confidence, f.valid_at),
         reverse=True,

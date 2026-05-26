@@ -82,7 +82,7 @@ async def _retrieve_context(
     # Parallel retrieval
     facts_task = graph_client.search_facts(prompt, namespaces)
     nodes_task = graph_client.search_nodes(prompt, namespaces)
-    episodes_task = graph_client.get_episodes(primary_namespace)
+    episodes_task = graph_client.get_episodes(primary_namespace, query=prompt)
     snippets_task = transcript_search.search(prompt, scope=primary_namespace)
 
     facts_raw, nodes_raw, episodes_raw, snippets = await asyncio.gather(
@@ -192,7 +192,7 @@ async def chat(
     model_ms = int((time.monotonic() - t_model) * 1000)
     total_ms = int((time.monotonic() - t_start) * 1000)
 
-    # 6. Store event synchronously
+    # 6. Store event synchronously (include injection telemetry)
     record = EventRecord(
         event_id=event_id,
         agent_id=req.agent_id,
@@ -205,6 +205,12 @@ async def chat(
         response=response_text,
         model_used=req.target_model,
         tags=req.tags,
+        request_type="chat",
+        mem_facts=mem_stats.facts,
+        mem_nodes=mem_stats.nodes,
+        mem_episodes=mem_stats.episodes,
+        mem_snippets=mem_stats.snippets,
+        retrieval_ms=retrieval_ms,
     )
     await db.save_event(record)
 
@@ -252,14 +258,34 @@ async def ingest(
 @router.post("/retrieve", response_model=RetrieveResponse)
 async def retrieve(
     req: RetrieveRequest,
+    db=Depends(get_db),
     graph_client=Depends(get_graph_client),
     transcript_search=Depends(get_transcript_search),
 ) -> RetrieveResponse:
-    """Return context packet only — no model call. Useful for debugging."""
+    """Return context packet only — no model call. Useful for debugging and MCP injection."""
     namespaces = resolve_namespaces(req.scope, req.app_id, req.cwd)
     primary_ns = namespaces[0] if namespaces else req.scope
     packet = await _retrieve_context(graph_client, transcript_search, req.prompt, namespaces, primary_ns)
     block, stats = build_context_block(packet)
+
+    # Log this retrieval so the dashboard can show what was injected via MCP/Claude
+    record = EventRecord(
+        agent_id=req.app_id,
+        app_id=req.app_id,
+        scope=primary_ns,
+        cwd=req.cwd,
+        prompt=req.prompt,
+        response="[retrieve-only — no model response]",
+        request_type="retrieve",
+        mem_facts=stats.facts,
+        mem_nodes=stats.nodes,
+        mem_episodes=stats.episodes,
+        mem_snippets=stats.snippets,
+        retrieval_ms=packet.retrieval_latency_ms,
+        extracted=True,  # nothing to extract from a retrieve-only call
+    )
+    await db.save_event(record)
+
     return RetrieveResponse(
         context_block=block,
         memory_context_used=stats,
@@ -334,3 +360,17 @@ async def admin_events(
         limit=limit, scope=scope, app_id=app_id, extracted=extracted
     )
     return {"count": len(events), "events": events}
+
+
+@router.get("/admin/injections")
+async def admin_injections(
+    db=Depends(get_db),
+    limit: int = Query(30, ge=1, le=100),
+    scope: str | None = Query(None),
+) -> dict:
+    """
+    Recent retrieval + injection events — both /chat and /retrieve calls.
+    Shows exactly what memory context was injected per request, with latency.
+    """
+    injections = await db.get_recent_injections(limit=limit, scope=scope)
+    return {"count": len(injections), "injections": injections}

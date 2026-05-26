@@ -55,6 +55,45 @@ BATCH_SIZE   = 20
 POLITE_DELAY = 0.1   # seconds between batch POSTs
 DEFAULT_SCOPE = "global:work"
 
+# ── Scope detection ────────────────────────────────────────────────────────────
+
+def _scope_from_session_path(path: Path) -> str:
+    """
+    Infer the memory scope from a Cowork session file's location.
+
+    ~/.claude/projects/<ENCODED-PATH>/<session-id>.jsonl
+    The parent directory name encodes the absolute project path with '/' → '-',
+    e.g. '-Users-ramakrishna-Developer-aimkgg' → project is 'aimkgg'.
+
+    For local-agent-mode-sessions paths the structure is different; fall back
+    to global:work for those so only explicitly project-identified sessions
+    get a project scope.
+
+    Returns 'project:<name>' when the path encodes a recognisable Developer/
+    project directory, otherwise 'global:work'.
+    """
+    parent = path.parent.name   # e.g. "-Users-ramakrishna-Developer-aimkgg"
+
+    # Only handle ~/.claude/projects/ style encoded paths (start with "-Users-")
+    if not parent.startswith("-Users-") and not parent.startswith("-home-"):
+        return DEFAULT_SCOPE
+
+    # The encoded path uses '-' as separator.  The Developer/<project> segment
+    # is always the last two components.  Split on '-Developer-' to isolate the
+    # project name; handle sub-paths like '-Developer-myproject-subdir' by
+    # taking the first component after the split.
+    marker = "-Developer-"
+    if marker not in parent:
+        return DEFAULT_SCOPE
+
+    after_dev = parent.split(marker, 1)[1]   # e.g. "aimkgg" or "fyers_crk-subdir"
+    # Take only the first path component (top-level project directory)
+    project_name = after_dev.split("-")[0]
+    if project_name:
+        return f"project:{project_name}"
+
+    return DEFAULT_SCOPE
+
 
 # ── State helpers ──────────────────────────────────────────────────────────────
 
@@ -358,7 +397,16 @@ def main() -> None:
 
             n_turns = len(session["turns"])
             title   = session["title"]
-            print(f"  [{idx}/{len(new_files)}] {title[:55]:<55}  {n_turns} turn(s)")
+
+            # Detect per-session scope from the project path.
+            # --scope arg overrides auto-detection (useful for one-off imports).
+            scope = (
+                args.scope
+                if args.scope != DEFAULT_SCOPE   # user explicitly overrode
+                else _scope_from_session_path(path)
+            )
+
+            print(f"  [{idx}/{len(new_files)}] {title[:50]:<50}  {n_turns} turn(s)  scope={scope}")
 
             tags = [
                 "cowork-session",
@@ -371,7 +419,7 @@ def main() -> None:
                     "response":    turn["response"],
                     "timestamp":   turn["timestamp"],
                     "session_id":  session["session_id"],
-                    "scope":       args.scope,
+                    "scope":       scope,
                     "tags":        tags,
                 })
                 total_turns += 1

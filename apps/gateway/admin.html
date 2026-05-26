@@ -18,6 +18,7 @@
       --blue:      #3b82f6;
       --purple:    #a855f7;
       --accent:    #6366f1;
+      --teal:      #14b8a6;
     }
 
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -100,9 +101,10 @@
     .card-label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 6px; }
     .card-value { font-size: 28px; font-weight: 700; color: var(--text); line-height: 1; }
     .card-sub   { color: var(--muted); font-size: 11px; margin-top: 4px; }
-    .card-value.amber { color: var(--amber); }
-    .card-value.green { color: var(--green); }
-    .card-value.blue  { color: var(--blue); }
+    .card-value.amber  { color: var(--amber); }
+    .card-value.green  { color: var(--green); }
+    .card-value.blue   { color: var(--blue); }
+    .card-value.purple { color: var(--purple); }
 
     /* ── Progress bar ── */
     .progress-track {
@@ -119,7 +121,7 @@
       transition: width .5s ease;
     }
 
-    /* ── Tables ── */
+    /* ── Panels ── */
     .panel {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -146,6 +148,9 @@
       font-size: 11px;
       color: var(--text);
     }
+    .panel-body { padding: 16px; }
+
+    /* ── Tables ── */
     table { width: 100%; border-collapse: collapse; }
     th {
       text-align: left;
@@ -166,7 +171,7 @@
     tr:last-child td { border-bottom: none; }
     tr:hover td { background: var(--surface2); }
 
-    /* source colors */
+    /* source/type tags */
     .tag {
       display: inline-block;
       padding: 2px 8px;
@@ -181,24 +186,45 @@
     .tag-chatgpt   { background: #2a2a1e; color: #f7d07e; border-color: #80703a; }
     .tag-perplexity{ background: #1e3a3a; color: #7ef0f7; border-color: #3a7a80; }
     .tag-ollama    { background: #3a1e1e; color: #f77e7e; border-color: #803a3a; }
+    .tag-mcp       { background: #1e2e1e; color: #7ef7a8; border-color: #3a6a3a; }
     .tag-default   { background: var(--surface2); color: var(--muted); border-color: var(--border); }
+    .tag-retrieve  { background: #1a2a3a; color: #7eb8f7; border-color: #2a4a6a; }
+    .tag-chat      { background: #2a1e3a; color: #c47ef7; border-color: #5a3a80; }
 
     /* extraction status */
     .status-done    { color: var(--green); }
     .status-pending { color: var(--amber); }
+
+    /* injection quality pills */
+    .inj-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 7px;
+      border-radius: 8px;
+      font-size: 11px;
+      font-weight: 600;
+      border: 1px solid;
+    }
+    .inj-facts    { background: #1a2a1a; color: #7ef7a8; border-color: #3a6a3a; }
+    .inj-nodes    { background: #1a1a2a; color: #7eb8f7; border-color: #3a4a7a; }
+    .inj-episodes { background: #2a1a2a; color: #c47ef7; border-color: #6a3a7a; }
+    .inj-snippets { background: #2a2a1a; color: #f7d07e; border-color: #7a6a3a; }
+    .inj-zero     { background: var(--surface2); color: var(--muted); border-color: var(--border); }
+    .inj-latency  { color: var(--teal); font-size: 11px; }
 
     /* inline bar for source table */
     .bar-wrap { display: flex; align-items: center; gap: 8px; }
     .mini-bar { flex: 1; height: 4px; border-radius: 2px; background: var(--surface2); overflow: hidden; }
     .mini-fill { height: 100%; border-radius: 2px; background: var(--accent); }
 
-    /* events feed */
+    /* event/injection prompt preview */
     .event-prompt {
       color: var(--muted);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
-      max-width: 420px;
+      max-width: 380px;
     }
     .ts { color: var(--muted); font-size: 11px; }
 
@@ -212,9 +238,114 @@
 
     /* loading skeleton */
     .skeleton { color: var(--muted); padding: 24px 16px; text-align: center; }
-
-    /* error */
     .err { color: var(--red); padding: 12px 16px; font-size: 12px; }
+
+    /* ─── Context Probe ─── */
+    #probe-section {
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      border-radius: 10px;
+      overflow: hidden;
+    }
+    #probe-section .panel-header {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .probe-input-row {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      padding: 16px 16px 0;
+    }
+    #probe-prompt {
+      flex: 1;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 13px;
+      resize: vertical;
+      min-height: 72px;
+    }
+    #probe-prompt:focus { outline: none; border-color: var(--accent); }
+    .probe-controls {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 180px;
+    }
+    #probe-scope {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      padding: 7px 10px;
+      border-radius: 8px;
+      font-family: inherit;
+      font-size: 12px;
+    }
+    #probe-btn {
+      background: var(--accent);
+      border: none;
+      color: #fff;
+      padding: 9px 16px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 600;
+      transition: opacity .15s;
+    }
+    #probe-btn:hover { opacity: .85; }
+    #probe-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+    #probe-hint {
+      padding: 8px 16px 0;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    #probe-result {
+      margin: 12px 16px 16px;
+      border-radius: 8px;
+      overflow: hidden;
+      display: none;
+    }
+    .probe-stats-bar {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 10px 14px;
+      background: var(--surface2);
+      border-bottom: 1px solid var(--border);
+      align-items: center;
+    }
+    .probe-stat-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+    }
+    .probe-stat-label { color: var(--muted); }
+    .probe-stat-value { font-weight: 700; }
+    #probe-context-block {
+      background: #0a0c13;
+      color: #a8c0e8;
+      padding: 14px 16px;
+      font-size: 12px;
+      line-height: 1.6;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 400px;
+      overflow-y: auto;
+      border: 1px solid var(--border);
+      border-top: none;
+    }
+
+    /* total injected badge color */
+    .total-good   { color: var(--green); font-weight: 700; }
+    .total-zero   { color: var(--amber); font-weight: 700; }
   </style>
 </head>
 <body>
@@ -229,12 +360,12 @@
 
 <main>
 
-  <!-- Health chips -->
+  <!-- ── Health chips ── -->
   <div id="health-bar">
     <div class="chip"><div class="dot amber pulse"></div>Loading…</div>
   </div>
 
-  <!-- Stat cards -->
+  <!-- ── Stat cards ── -->
   <div class="cards" id="cards">
     <div class="card"><div class="card-label">Total Events</div><div class="card-value">—</div></div>
     <div class="card"><div class="card-label">Extracted</div><div class="card-value">—</div></div>
@@ -242,7 +373,57 @@
     <div class="card"><div class="card-label">Last 24 h</div><div class="card-value">—</div></div>
   </div>
 
-  <!-- Source + Scope breakdown -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- CONTEXT PROBE — type a prompt, see what memory would be injected       -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div id="probe-section">
+    <div class="panel-header">
+      ◎ Context Probe — verify what gets injected for any prompt
+    </div>
+    <div id="probe-hint">
+      Type any topic or question. Click Probe to see the exact [MEMORY CONTEXT] block
+      that would be injected into the model's system prompt right now.
+    </div>
+    <div class="probe-input-row">
+      <textarea id="probe-prompt" placeholder="e.g.  What do you know about my trading bots?&#10;       What Python libraries do I prefer?&#10;       Remind me about the aimkgg gateway setup."></textarea>
+      <div class="probe-controls">
+        <select id="probe-scope">
+          <option value="project:aimkgg">project:aimkgg</option>
+          <option value="global:work">global:work</option>
+          <option value="global:personal">global:personal</option>
+        </select>
+        <button id="probe-btn" onclick="runProbe()">⚡ Probe Memory</button>
+      </div>
+    </div>
+
+    <div id="probe-result">
+      <div class="probe-stats-bar" id="probe-stats"></div>
+      <pre id="probe-context-block"></pre>
+    </div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- INJECTION QUALITY — recent retrievals with per-event context stats     -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <div class="panel" id="injections-panel">
+    <div class="panel-header">
+      Recent Memory Injections
+      <div style="display:flex;gap:8px;align-items:center;">
+        <select id="inj-scope" onchange="fetchInjections()"
+          style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+          <option value="">All scopes</option>
+          <option value="project:aimkgg">project:aimkgg</option>
+          <option value="global:work">global:work</option>
+        </select>
+        <span class="badge" id="inj-count">—</span>
+      </div>
+    </div>
+    <div class="skeleton">Loading…</div>
+  </div>
+
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- Source + Scope breakdown                                               -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
   <div class="two-col">
     <div class="panel" id="source-panel">
       <div class="panel-header">By Source App <span class="badge" id="source-count">—</span></div>
@@ -255,10 +436,12 @@
     </div>
   </div>
 
-  <!-- Recent events feed -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
+  <!-- Recent Events feed                                                      -->
+  <!-- ═══════════════════════════════════════════════════════════════════════ -->
   <div class="panel" id="events-panel">
     <div class="panel-header">
-      Recent Events
+      All Recent Events
       <div style="display:flex;gap:8px;align-items:center;">
         <select id="filter-app" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
           <option value="">All sources</option>
@@ -276,8 +459,10 @@
 </main>
 
 <script>
-const BASE = window.location.origin;  // same host as this page (gateway)
+const BASE = window.location.origin;
 let knownApps = new Set();
+
+// ── Formatting helpers ────────────────────────────────────────────────────────
 
 function tagClass(app) {
   if (!app) return 'tag-default';
@@ -288,6 +473,7 @@ function tagClass(app) {
   if (a.includes('chatgpt'))    return 'tag-chatgpt';
   if (a.includes('perplexity')) return 'tag-perplexity';
   if (a.includes('ollama'))     return 'tag-ollama';
+  if (a.includes('mcp'))        return 'tag-mcp';
   return 'tag-default';
 }
 
@@ -301,6 +487,18 @@ function fmt(ts) {
     });
   } catch { return ts; }
 }
+
+function injPills(inj) {
+  const parts = [];
+  if (inj.mem_facts > 0)    parts.push(`<span class="inj-pill inj-facts">F:${inj.mem_facts}</span>`);
+  if (inj.mem_nodes > 0)    parts.push(`<span class="inj-pill inj-nodes">N:${inj.mem_nodes}</span>`);
+  if (inj.mem_episodes > 0) parts.push(`<span class="inj-pill inj-episodes">E:${inj.mem_episodes}</span>`);
+  if (inj.mem_snippets > 0) parts.push(`<span class="inj-pill inj-snippets">S:${inj.mem_snippets}</span>`);
+  if (parts.length === 0)   parts.push(`<span class="inj-pill inj-zero">∅ none</span>`);
+  return parts.join(' ');
+}
+
+// ── Health ────────────────────────────────────────────────────────────────────
 
 async function fetchHealth() {
   try {
@@ -332,13 +530,14 @@ async function fetchHealth() {
   }
 }
 
+// ── Stats cards ───────────────────────────────────────────────────────────────
+
 async function fetchStats() {
   try {
     const r = await fetch(`${BASE}/admin/stats`);
     const d = await r.json();
     const t = d.totals;
 
-    // Stat cards
     document.getElementById('cards').innerHTML = `
       <div class="card">
         <div class="card-label">Total Events</div>
@@ -346,7 +545,7 @@ async function fetchStats() {
         <div class="card-sub">across all sources</div>
       </div>
       <div class="card">
-        <div class="card-label">Extracted</div>
+        <div class="card-label">Extracted → Graph</div>
         <div class="card-value green">${t.extracted.toLocaleString()}</div>
         <div class="card-sub">${t.extraction_pct}% complete</div>
         <div class="progress-track">
@@ -419,7 +618,7 @@ async function fetchStats() {
         <tbody>${scopeRows || '<tr><td colspan="3" class="skeleton">No data</td></tr>'}</tbody>
       </table>`;
 
-    // Populate app filter dropdown (preserve selection)
+    // Populate app filter
     const sel = document.getElementById('filter-app');
     const prev = sel.value;
     sel.innerHTML = '<option value="">All sources</option>';
@@ -435,6 +634,100 @@ async function fetchStats() {
       `<div class="err">Failed to load stats: ${e.message}</div>`;
   }
 }
+
+// ── Injection quality table ───────────────────────────────────────────────────
+
+async function fetchInjections() {
+  const scope = document.getElementById('inj-scope').value;
+  let url = `${BASE}/admin/injections?limit=30`;
+  if (scope) url += `&scope=${encodeURIComponent(scope)}`;
+
+  try {
+    const r = await fetch(url);
+    const d = await r.json();
+    if (!r.ok) throw new Error(`HTTP ${r.status} — ${d.detail || JSON.stringify(d)}`);
+
+    const injections = d.injections || [];
+    // Update badge if it still exists (it gets replaced when panel rebuilds, so guard against null)
+    const badge = document.getElementById('inj-count');
+    if (badge) badge.textContent = injections.length;
+
+    if (injections.length === 0) {
+      document.getElementById('injections-panel').innerHTML = `
+        <div class="panel-header">Recent Memory Injections <span class="badge">0</span></div>
+        <div class="skeleton">No injection events yet — this populates once Claude or Ollama makes a request through the gateway.</div>`;
+      return;
+    }
+
+    const d2 = { ...d, injections };
+
+    const rows = d2.injections.map(inj => {
+      const typeTag = inj.request_type === 'retrieve'
+        ? '<span class="tag tag-retrieve">MCP/retrieve</span>'
+        : '<span class="tag tag-chat">chat</span>';
+      const totalOk = inj.total_injected > 0;
+      const total = `<span class="${totalOk ? 'total-good' : 'total-zero'}">${inj.total_injected}</span>`;
+      const latency = inj.retrieval_ms != null
+        ? `<span class="inj-latency">${inj.retrieval_ms}ms</span>`
+        : '—';
+      return `
+        <tr>
+          <td class="ts">${fmt(inj.timestamp)}</td>
+          <td><span class="tag ${tagClass(inj.app)}">${inj.app}</span></td>
+          <td>${typeTag}</td>
+          <td style="color:var(--blue);font-size:11px">${inj.scope}</td>
+          <td class="event-prompt" title="${(inj.prompt_preview||'').replace(/"/g,'&quot;')}">${
+            (inj.prompt_preview||'—').replace(/</g,'&lt;')
+          }</td>
+          <td>${injPills(inj)}</td>
+          <td style="text-align:right">${total}</td>
+          <td style="text-align:right">${latency}</td>
+        </tr>`;
+    }).join('');
+
+    document.getElementById('injections-panel').innerHTML = `
+      <div class="panel-header">
+        Recent Memory Injections
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="inj-scope" onchange="fetchInjections()"
+            style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+            <option value="" ${scope==='' ? 'selected':''}>All scopes</option>
+            <option value="project:aimkgg" ${scope==='project:aimkgg' ? 'selected':''}>project:aimkgg</option>
+            <option value="global:work" ${scope==='global:work' ? 'selected':''}>global:work</option>
+          </select>
+          <span class="badge" id="inj-count">${injections.length}</span>
+        </div>
+      </div>
+      <div style="padding:10px 16px 6px;color:var(--muted);font-size:11px">
+        <b style="color:var(--green)">F</b>=facts &nbsp;
+        <b style="color:var(--blue)">N</b>=entity nodes &nbsp;
+        <b style="color:var(--purple)">E</b>=episodes &nbsp;
+        <b style="color:var(--amber)">S</b>=snippets &nbsp;·&nbsp;
+        <b style="color:var(--amber)">∅ none</b> = prompt had no relevant memory found
+      </div>
+      <table>
+        <thead>
+          <tr>
+            <th>Time</th>
+            <th>Source</th>
+            <th>Type</th>
+            <th>Scope</th>
+            <th>Prompt preview</th>
+            <th>Injected</th>
+            <th style="text-align:right">Total</th>
+            <th style="text-align:right">Retrieval</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+
+  } catch (e) {
+    document.getElementById('injections-panel').innerHTML =
+      `<div class="panel-header">Recent Memory Injections</div><div class="err">Failed: ${e.message}</div>`;
+  }
+}
+
+// ── Events feed ───────────────────────────────────────────────────────────────
 
 async function fetchEvents() {
   const app = document.getElementById('filter-app').value;
@@ -455,13 +748,13 @@ async function fetchEvents() {
           e.prompt_preview ? e.prompt_preview.replace(/</g, '&lt;') : '—'
         }</td>
         <td class="${e.extracted ? 'status-done' : 'status-pending'}">
-          ${e.extracted ? '✓ done' : '⏳ pending'}
+          ${e.extracted ? '✓ extracted' : '⏳ pending'}
         </td>
       </tr>`).join('');
 
     document.getElementById('events-panel').innerHTML = `
       <div class="panel-header">
-        Recent Events
+        All Recent Events
         <div style="display:flex;gap:8px;align-items:center;">
           <select id="filter-app" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
             <option value="">All sources</option>
@@ -484,18 +777,93 @@ async function fetchEvents() {
 
   } catch (e) {
     document.getElementById('events-panel').innerHTML =
-      `<div class="panel-header">Recent Events</div><div class="err">Failed: ${e.message}</div>`;
+      `<div class="panel-header">All Recent Events</div><div class="err">Failed: ${e.message}</div>`;
   }
 }
 
+// ── Context Probe ─────────────────────────────────────────────────────────────
+
+async function runProbe() {
+  const prompt = document.getElementById('probe-prompt').value.trim();
+  if (!prompt) return;
+
+  const scope = document.getElementById('probe-scope').value;
+  const btn = document.getElementById('probe-btn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Probing…';
+
+  const resultDiv = document.getElementById('probe-result');
+  const statsDiv  = document.getElementById('probe-stats');
+  const blockPre  = document.getElementById('probe-context-block');
+
+  resultDiv.style.display = 'block';
+  statsDiv.innerHTML = '<span style="color:var(--muted)">Retrieving from graph…</span>';
+  blockPre.textContent = '';
+
+  try {
+    const r = await fetch(`${BASE}/retrieve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt, scope, app_id: 'admin-probe' }),
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+
+    const m = d.memory_context_used;
+    const total = m.facts + m.nodes + m.episodes + m.snippets;
+    const qualityColor = total > 0 ? 'var(--green)' : 'var(--amber)';
+    const qualityLabel = total > 0
+      ? `${total} memory item${total !== 1 ? 's' : ''} found`
+      : '⚠ No relevant memory found for this prompt';
+
+    statsDiv.innerHTML = `
+      <div class="probe-stat-item">
+        <span class="probe-stat-label">Facts:</span>
+        <span class="probe-stat-value" style="color:var(--green)">${m.facts}</span>
+      </div>
+      <div class="probe-stat-item">
+        <span class="probe-stat-label">Entities:</span>
+        <span class="probe-stat-value" style="color:var(--blue)">${m.nodes}</span>
+      </div>
+      <div class="probe-stat-item">
+        <span class="probe-stat-label">Episodes:</span>
+        <span class="probe-stat-value" style="color:var(--purple)">${m.episodes}</span>
+      </div>
+      <div class="probe-stat-item">
+        <span class="probe-stat-label">Snippets:</span>
+        <span class="probe-stat-value" style="color:var(--amber)">${m.snippets}</span>
+      </div>
+      <div style="margin-left:auto;display:flex;align-items:center;gap:12px">
+        <span class="inj-latency">${d.latency_ms}ms</span>
+        <span style="font-weight:700;color:${qualityColor}">${qualityLabel}</span>
+      </div>
+    `;
+    blockPre.textContent = d.context_block;
+
+  } catch (e) {
+    statsDiv.innerHTML = `<span style="color:var(--red)">Error: ${e.message}</span>`;
+    blockPre.textContent = '';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '⚡ Probe Memory';
+  }
+}
+
+// Allow Ctrl+Enter in textarea
+document.getElementById('probe-prompt').addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') runProbe();
+});
+
+// ── Main refresh ──────────────────────────────────────────────────────────────
+
 async function refresh() {
   document.getElementById('refresh-info').textContent = 'Refreshing…';
-  await Promise.all([fetchHealth(), fetchStats(), fetchEvents()]);
-  const now = new Date().toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  await Promise.all([fetchHealth(), fetchStats(), fetchInjections(), fetchEvents()]);
+  const now = new Date().toLocaleTimeString(undefined,
+    { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   document.getElementById('refresh-info').textContent = `Updated ${now}`;
 }
 
-// Auto-refresh every 30s
 refresh();
 setInterval(refresh, 30_000);
 </script>
