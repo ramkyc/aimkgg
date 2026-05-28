@@ -391,6 +391,7 @@
           <option value="project:aimkgg">project:aimkgg</option>
           <option value="global:work">global:work</option>
           <option value="global:personal">global:personal</option>
+          <!-- options are replaced dynamically by fetchStats() -->
         </select>
         <button id="probe-btn" onclick="runProbe()">⚡ Probe Memory</button>
       </div>
@@ -461,6 +462,7 @@
 <script>
 const BASE = window.location.origin;
 let knownApps = new Set();
+let knownScopes = ['project:aimkgg', 'global:work', 'global:personal']; // updated from stats
 
 // ── Formatting helpers ────────────────────────────────────────────────────────
 
@@ -595,6 +597,22 @@ async function fetchStats() {
         <tbody>${sourceRows || '<tr><td colspan="3" class="skeleton">No data</td></tr>'}</tbody>
       </table>`;
 
+    // Update known scopes from live data, then refresh the probe dropdown
+    knownScopes = d.by_scope.map(s => s.scope);
+    // Ensure global defaults are always present even if they have no events yet
+    ['global:work', 'global:personal'].forEach(sc => {
+      if (!knownScopes.includes(sc)) knownScopes.push(sc);
+    });
+    const probeSelect = document.getElementById('probe-scope');
+    if (probeSelect) {
+      const prev = probeSelect.value;
+      probeSelect.innerHTML = knownScopes.map(sc =>
+        `<option value="${sc}" ${sc === prev ? 'selected' : ''}>${sc}</option>`
+      ).join('');
+      // If previous value no longer exists, default to first scope
+      if (!knownScopes.includes(prev) && knownScopes.length) probeSelect.value = knownScopes[0];
+    }
+
     // Scope breakdown
     const maxScope = Math.max(...d.by_scope.map(s => s.total), 1);
     const scopeRows = d.by_scope.map(s => {
@@ -692,8 +710,9 @@ async function fetchInjections() {
           <select id="inj-scope" onchange="fetchInjections()"
             style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
             <option value="" ${scope==='' ? 'selected':''}>All scopes</option>
-            <option value="project:aimkgg" ${scope==='project:aimkgg' ? 'selected':''}>project:aimkgg</option>
-            <option value="global:work" ${scope==='global:work' ? 'selected':''}>global:work</option>
+            ${knownScopes.map(sc =>
+              `<option value="${sc}" ${scope===sc ? 'selected':''}>${sc}</option>`
+            ).join('')}
           </select>
           <span class="badge" id="inj-count">${injections.length}</span>
         </div>
