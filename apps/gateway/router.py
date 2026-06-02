@@ -27,6 +27,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, R
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from apps.gateway.context_builder import build_context_block
+from apps.retriever.event_summarizer import summarize_turn
 from apps.gateway.prompt_template import (
     build_augmented_prompt,
     resolve_endpoint,
@@ -232,12 +233,17 @@ async def chat(
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest(
     req: IngestRequest,
-    background_tasks: BackgroundTasks,
     db=Depends(get_db),
+    http_client: httpx.AsyncClient = Depends(get_http_client),
 ) -> IngestResponse:
     """Bulk import past conversation transcripts."""
     event_ids: list[str] = []
     for turn in req.events:
+        # Generate summary inline — ingest is not latency-sensitive and we want
+        # event_summary to be populated immediately so snippet search is never
+        # working with a partially-written corpus.
+        summary = await summarize_turn(turn.prompt, turn.response, http_client)
+
         record = EventRecord(
             agent_id=turn.agent_id,
             app_id=req.source_app,
@@ -248,6 +254,7 @@ async def ingest(
             timestamp=turn.timestamp,
             tags=turn.tags,
             extracted=False,
+            event_summary=summary,
         )
         await db.save_event(record)
         event_ids.append(record.event_id)

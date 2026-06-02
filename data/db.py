@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS events (
   mem_nodes       INTEGER DEFAULT 0,
   mem_episodes    INTEGER DEFAULT 0,
   mem_snippets    INTEGER DEFAULT 0,
-  retrieval_ms    INTEGER
+  retrieval_ms    INTEGER,
+  event_summary   TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -86,6 +87,7 @@ class TranscriptStore:
             ("mem_episodes",  "INTEGER DEFAULT 0"),
             ("mem_snippets",  "INTEGER DEFAULT 0"),
             ("retrieval_ms",  "INTEGER"),
+            ("event_summary", "TEXT"),
         ]
         for col, typedef in new_columns:
             try:
@@ -102,8 +104,9 @@ class TranscriptStore:
                   event_id, timestamp, user_id, agent_id, app_id,
                   session_id, conversation_id, scope, cwd,
                   prompt, response, model_used, attachments, tags, extracted,
-                  request_type, mem_facts, mem_nodes, mem_episodes, mem_snippets, retrieval_ms
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  request_type, mem_facts, mem_nodes, mem_episodes, mem_snippets, retrieval_ms,
+                  event_summary
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.event_id,
@@ -127,6 +130,7 @@ class TranscriptStore:
                     record.mem_episodes,
                     record.mem_snippets,
                     record.retrieval_ms,
+                    record.event_summary,
                 ),
             )
             await conn.commit()

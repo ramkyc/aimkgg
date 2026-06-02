@@ -114,10 +114,13 @@ class TranscriptSearch:
         # Exclude retrieve-only events: they contain the probe/MCP query text
         # itself, which causes the snippet search to return the query as its
         # own top result (feedback loop).
+        # Prefer event_summary when available — it captures both question and
+        # answer in a compact form. Fall back to raw response text (not the full
+        # prompt+response concat, which biases toward the question half).
         conn = self._get_connection()
         try:
             sql = (
-                "SELECT event_id, prompt, response FROM events "
+                "SELECT event_id, response, event_summary FROM events "
                 "WHERE (request_type IS NULL OR request_type != 'retrieve')"
             )
             params: list = []
@@ -132,7 +135,8 @@ class TranscriptSearch:
         if not rows:
             return []
 
-        texts = [f"{r['prompt']} {r['response']}" for r in rows]
+        # Use summary when present; otherwise fall back to raw response text
+        texts = [r['event_summary'] or r['response'] for r in rows]
 
         # ── 2. Embed query + corpus in two batches ─────────────────────────────
         async with httpx.AsyncClient() as client:
@@ -155,7 +159,8 @@ class TranscriptSearch:
 
         scored.sort(key=lambda t: t[0], reverse=True)
 
-        return [text[:500] for _, text in scored[:limit]]
+        # Summaries are already compact — no truncation needed
+        return [text for _, text in scored[:limit]]
 
     def _fallback_search(self, query: str, scope: str | None, limit: int) -> list[str]:
         """Simple LIKE search used when Ollama is unavailable."""
@@ -178,13 +183,41 @@ class TranscriptSearch:
                 else:
                     conditions = f"{base} AND ({conditions})"
                 sql = (
-                    f"SELECT prompt, response FROM events "
+                    f"SELECT prompt, response, event_summary FROM events "
                     f"WHERE {conditions} ORDER BY timestamp DESC LIMIT {limit}"
                 )
                 rows = conn.execute(sql, params).fetchall()
-                return [f"{r['prompt'][:300]} ... {r['response'][:200]}" for r in rows]
+                results = []
+                for r in rows:
+                    if r['event_summary']:
+                        results.append(r['event_summary'])
+                    else:
+                        # Extract a window around the first keyword match in the response
+                        results.append(_extract_window(r['response'], keywords))
+                return results
             finally:
                 conn.close()
         except Exception as exc:
             logger.error("Fallback transcript search failed: %s", exc)
             return []
+
+
+def _extract_window(text: str, keywords: list[str], before: int = 150, after: int = 350) -> str:
+    """
+    Return a substring of `text` centred on the first keyword match.
+    Falls back to the first (before+after) chars if no keyword is found.
+    """
+    lower = text.lower()
+    best_idx = len(text)
+    for kw in keywords:
+        idx = lower.find(kw.lower())
+        if idx != -1 and idx < best_idx:
+            best_idx = idx
+    if best_idx == len(text):
+        # No keyword found — return the start of the text
+        return text[:before + after]
+    start = max(0, best_idx - before)
+    end = min(len(text), best_idx + after)
+    prefix = "…" if start > 0 else ""
+    suffix = "…" if end < len(text) else ""
+    return prefix + text[start:end] + suffix

@@ -161,10 +161,30 @@ OPENAI_API_KEY=ollama          # Required by Graphiti SDK — leave as "ollama" 
 
 ### 3. Pull the required Ollama models
 
+The gateway uses three distinct model roles when running locally via Ollama:
+
+| Role | Default model | Env var to override | Used by |
+|---|---|---|---|
+| **Extraction** | `mistral:7b` | `EXTRACTION_MODEL` | Graphiti entity/fact extraction from ingested turns |
+| **Summarization** | `mistral:7b` | `SUMMARIZE_MODEL` | Compact turn summaries written at ingest time for snippet retrieval |
+| **Embeddings** | `nomic-embed-text` | `EMBEDDING_MODEL` | Semantic similarity search over the transcript store |
+
+Extraction and summarization share the same default model and can be configured independently. A 7B instruct model works well for both; larger models will produce higher-quality graph extractions at the cost of speed.
+
 ```bash
-ollama pull mistral             # Entity/fact extraction
+ollama pull mistral             # Extraction + summarization (default for both roles)
 ollama pull nomic-embed-text    # Embeddings
 ```
+
+If you want to use a different model for either role, set the relevant env var in `.env` before starting the gateway:
+
+```bash
+EXTRACTION_MODEL=qwen2.5:7b
+SUMMARIZE_MODEL=qwen2.5:7b
+EMBEDDING_MODEL=nomic-embed-text
+```
+
+> **Chat models** (what you actually talk to via `ollama run` or the `/chat` endpoint) are separate — pull whichever you use: `llama3.2:latest`, `qwen2.5:7b`, `deepseek-r1:14b`, etc. See `config/models.yaml` for the full list of configured endpoints including OpenAI and Anthropic cloud options.
 
 ### 4. Start Neo4j
 
