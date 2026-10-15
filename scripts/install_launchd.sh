@@ -223,6 +223,7 @@ cat > "${GRAPHIFY_PLIST}" << PLIST
         <string>${HOME}/Developer/fyers_crk/openalgo/graphify-out/GRAPH_REPORT.md</string>
         <string>${HOME}/Developer/fyers_cs/openalgo/graphify-out/GRAPH_REPORT.md</string>
         <string>${HOME}/Developer/options_data/graphify-out/GRAPH_REPORT.md</string>
+        <string>${HOME}/Developer/research/graphify-out/GRAPH_REPORT.md</string>
     </array>
 
     <!-- Also run once at login to pick up any graphs rebuilt while the agent was unloaded -->

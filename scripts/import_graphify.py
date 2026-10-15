@@ -83,6 +83,11 @@ PROJECTS: list[ProjectConfig] = [
         graphify_out = Path.home() / "Developer/options_data/graphify-out",
         scope       = "project:options_data",
     ),
+    ProjectConfig(
+        name        = "research",
+        graphify_out = Path.home() / "Developer/research/graphify-out",
+        scope       = "project:research",
+    ),
 ]
 
 
