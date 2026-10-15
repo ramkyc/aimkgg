@@ -32,3 +32,10 @@ logs/
 # macOS
 .DS_Store
 .python-version
+
+# Local-only artifacts
+data/backups/
+graphify-out/
+show_hn_post.md
+scripts/_git_push.sh
+scripts/debug_*.py
