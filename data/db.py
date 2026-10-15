@@ -42,7 +42,8 @@ CREATE TABLE IF NOT EXISTS events (
   mem_episodes    INTEGER DEFAULT 0,
   mem_snippets    INTEGER DEFAULT 0,
   retrieval_ms    INTEGER,
-  event_summary   TEXT
+  event_summary   TEXT,
+  content_hash    TEXT
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
@@ -54,11 +55,14 @@ CREATE TABLE IF NOT EXISTS sessions (
   summary     TEXT,
   event_count INTEGER DEFAULT 0
 );
+"""
 
-CREATE INDEX IF NOT EXISTS idx_events_scope     ON events(scope);
-CREATE INDEX IF NOT EXISTS idx_events_extracted ON events(extracted);
-CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
-CREATE INDEX IF NOT EXISTS idx_events_session   ON events(session_id);
+_INDEX_SQL = """
+CREATE INDEX IF NOT EXISTS idx_events_scope        ON events(scope);
+CREATE INDEX IF NOT EXISTS idx_events_extracted    ON events(extracted);
+CREATE INDEX IF NOT EXISTS idx_events_timestamp    ON events(timestamp);
+CREATE INDEX IF NOT EXISTS idx_events_session      ON events(session_id);
+CREATE INDEX IF NOT EXISTS idx_events_content_hash ON events(content_hash);
 """
 
 
@@ -68,10 +72,12 @@ class TranscriptStore:
         Path(self._path).parent.mkdir(parents=True, exist_ok=True)
 
     async def initialise(self) -> None:
-        """Create tables and indexes if they don't exist, then run column migrations."""
+        """Create tables, run column migrations, then create indexes (which may
+        reference columns added by the migration — order matters on existing DBs)."""
         async with aiosqlite.connect(self._path) as conn:
             await conn.executescript(_SCHEMA_SQL)
             await self._migrate_columns(conn)
+            await conn.executescript(_INDEX_SQL)
             await conn.commit()
         logger.info("TranscriptStore initialised at %s", self._path)
 
@@ -88,6 +94,7 @@ class TranscriptStore:
             ("mem_snippets",  "INTEGER DEFAULT 0"),
             ("retrieval_ms",  "INTEGER"),
             ("event_summary", "TEXT"),
+            ("content_hash",  "TEXT"),
         ]
         for col, typedef in new_columns:
             try:
@@ -105,8 +112,8 @@ class TranscriptStore:
                   session_id, conversation_id, scope, cwd,
                   prompt, response, model_used, attachments, tags, extracted,
                   request_type, mem_facts, mem_nodes, mem_episodes, mem_snippets, retrieval_ms,
-                  event_summary
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  event_summary, content_hash
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.event_id,
@@ -131,9 +138,35 @@ class TranscriptStore:
                     record.mem_snippets,
                     record.retrieval_ms,
                     record.event_summary,
+                    record.content_hash,
                 ),
             )
             await conn.commit()
+
+    async def event_exists(self, event_id: str) -> bool:
+        """Return True if an event with this ID is already stored."""
+        async with aiosqlite.connect(self._path) as conn:
+            cursor = await conn.execute(
+                "SELECT 1 FROM events WHERE event_id = ? LIMIT 1", (event_id,)
+            )
+            row = await cursor.fetchone()
+        return row is not None
+
+    async def content_hash_exists(self, content_hash: str) -> bool:
+        """Return True if an event with this content_hash is already stored.
+
+        This is the real dedup check for /ingest: event_id is a random UUID
+        per row (including on the ~26k+ legacy rows), so it can never match a
+        re-submitted turn. content_hash is deterministic from
+        (app_id, session_id, prompt, response) and is backfilled onto legacy
+        rows, so it's the only key that dedups correctly across re-imports.
+        """
+        async with aiosqlite.connect(self._path) as conn:
+            cursor = await conn.execute(
+                "SELECT 1 FROM events WHERE content_hash = ? LIMIT 1", (content_hash,)
+            )
+            row = await cursor.fetchone()
+        return row is not None
 
     async def mark_extracted(self, event_id: str) -> None:
         """Mark an event as extracted into the knowledge graph."""

@@ -69,10 +69,16 @@ import re
 import sqlite3
 import sys
 import uuid
+from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
+
+try:
+    import yaml
+except ImportError:
+    yaml = None  # type: ignore[assignment]
 
 try:
     import httpx
@@ -85,6 +91,30 @@ except ImportError:
 DEFAULT_GATEWAY = "http://localhost:9000"
 DEFAULT_SCOPE   = "global:work"
 DEFAULT_BATCH   = 20   # turns per /ingest call (larger = fewer HTTP calls)
+
+_SCOPES_YAML = Path(__file__).parents[1] / "config" / "scopes.yaml"
+
+
+def load_space_scope_map() -> tuple[dict[str, str], str]:
+    """
+    Load the perplexity_space_scopes mapping from config/scopes.yaml.
+
+    Returns:
+        (space_name → scope dict,  default_scope_string)
+
+    Falls back gracefully if yaml is unavailable or the config key is absent.
+    """
+    if yaml is None or not _SCOPES_YAML.exists():
+        return {}, DEFAULT_SCOPE
+    try:
+        with open(_SCOPES_YAML) as f:
+            cfg = yaml.safe_load(f) or {}
+        pplx = cfg.get("perplexity_space_scopes") or {}
+        return pplx.get("spaces") or {}, pplx.get("default_scope", DEFAULT_SCOPE)
+    except Exception as exc:
+        print(f"  WARNING: could not load space→scope config ({exc}); using {DEFAULT_SCOPE!r}",
+              file=sys.stderr)
+        return {}, DEFAULT_SCOPE
 
 
 # ── Turn dataclass ─────────────────────────────────────────────────────────────
@@ -276,16 +306,35 @@ def parse_claude_memories(path: Path) -> Iterator[tuple[str, list[Turn]]]:
 
 # ── Perplexity JSON parser ────────────────────────────────────────────────────
 
+_NO_SPACE = "__no_space__"
+
+
+def _space_from_tags(tags: list[str]) -> str:
+    """Extract the Perplexity Space name from a turn's tag list, or _NO_SPACE."""
+    for t in tags:
+        if isinstance(t, str) and t.startswith("space:"):
+            return t[6:]
+    return _NO_SPACE
+
+
 def parse_perplexity_json(path: Path) -> Iterator[tuple[str, list[Turn]]]:
     """
     Parse the JSON file produced by scripts/perplexity_export.py.
 
-    Format:
+    Yields one (space_name, [Turn, …]) group per Perplexity Space so that
+    the import loop can assign each Space its own scope from
+    config/scopes.yaml → perplexity_space_scopes.
+
+    Threads with no Space assigned are grouped under the sentinel key
+    "__no_space__" and fall through to the configured default_scope.
+
+    Format expected:
       {
         "source": "perplexity",
         "turns": [
           { "prompt": "…", "response": "…", "timestamp": "…",
-            "session_id": "…", "tags": ["batch-import", "perplexity-export", …] }
+            "session_id": "…",
+            "tags": ["batch-import", "perplexity-export", "space:My Space", …] }
         ]
       }
     """
@@ -295,23 +344,28 @@ def parse_perplexity_json(path: Path) -> Iterator[tuple[str, list[Turn]]]:
     if not items:
         return
 
-    turns = [
-        Turn(
-            prompt     = item.get("prompt", "").strip(),
-            response   = item.get("response", "").strip(),
+    # Group turns by Space (preserving insertion order for predictable output)
+    groups: dict[str, list[Turn]] = defaultdict(list)
+
+    for item in items:
+        prompt   = (item.get("prompt")   or "").strip()
+        response = (item.get("response") or "").strip()
+        if not prompt or not response:
+            continue
+
+        tags  = item.get("tags") or ["batch-import", "perplexity-export"]
+        space = _space_from_tags(tags)
+
+        groups[space].append(Turn(
+            prompt     = prompt,
+            response   = response,
             timestamp  = item.get("timestamp") or datetime.now(timezone.utc).isoformat(),
             session_id = item.get("session_id") or str(uuid.uuid4()),
-            tags       = item.get("tags") or ["batch-import", "perplexity-export"],
-        )
-        for item in items
-        if item.get("prompt", "").strip() and item.get("response", "").strip()
-    ]
+            tags       = tags,
+        ))
 
-    if turns:
-        total    = data.get("total_threads", len(turns)) if isinstance(data, dict) else len(turns)
-        exported = data.get("exported_at", "")[:10] if isinstance(data, dict) else ""
-        label    = f"perplexity-export ({total} threads{', ' + exported if exported else ''})"
-        yield label, turns
+    for space, turns in groups.items():
+        yield space, turns
 
 
 # ── SQLite requeue ─────────────────────────────────────────────────────────────
@@ -395,8 +449,16 @@ def main() -> None:
         help="Path to input file or directory (not needed for --source requeue)",
     )
     parser.add_argument(
-        "--scope", default=DEFAULT_SCOPE,
-        help=f"Memory scope tag (default: {DEFAULT_SCOPE})",
+        "--scope", default=None,
+        help=(
+            "Memory scope for all imported turns. "
+            "For --source perplexity-json this is optional: if omitted, each "
+            "Perplexity Space is mapped to its own scope via the "
+            "perplexity_space_scopes table in config/scopes.yaml. "
+            "Pass an explicit scope to override that mapping and bucket "
+            f"everything together (e.g. --scope global:work). "
+            f"For all other sources the default is '{DEFAULT_SCOPE}'."
+        ),
     )
     parser.add_argument(
         "--gateway", default=DEFAULT_GATEWAY,
@@ -447,6 +509,8 @@ def main() -> None:
 
     elif args.source == "perplexity-json":
         conversations = list(parse_perplexity_json(args.file))
+        # Build space→scope lookup (ignored when --scope is explicitly passed)
+        _space_scope_map, _space_default = load_space_scope_map()
 
     elif args.source == "claude-memories":
         conversations = list(parse_claude_memories(args.file))
@@ -468,6 +532,20 @@ def main() -> None:
 
     total_turns = sum(len(turns) for _, turns in conversations)
 
+    # ── Determine scope strategy ───────────────────────────────────────────────
+    # For perplexity-json without an explicit --scope: use per-Space config.
+    # For everything else (or when --scope is explicitly set): single flat scope.
+    use_space_scopes = (args.source == "perplexity-json" and args.scope is None)
+    flat_scope       = args.scope or DEFAULT_SCOPE
+
+    def _resolve_scope(group_name: str) -> str:
+        """Return the scope for a conversation group."""
+        if use_space_scopes:
+            if group_name == _NO_SPACE:
+                return _space_default
+            return _space_scope_map.get(group_name, _space_default)
+        return flat_scope
+
     # ── Summary header ─────────────────────────────────────────────────────────
     prefix = "[DRY RUN] " if args.dry_run else ""
     print(f"\n{prefix}Import plan")
@@ -475,7 +553,11 @@ def main() -> None:
     print(f"  Source        : {args.source}")
     print(f"  Conversations : {len(conversations)}")
     print(f"  Turns total   : {total_turns}")
-    print(f"  Scope         : {args.scope}")
+    if use_space_scopes:
+        print(f"  Scope         : per-Space (from config/scopes.yaml)")
+        print(f"  Default scope : {_space_default}")
+    else:
+        print(f"  Scope         : {flat_scope}")
     print(f"  Gateway       : {args.gateway}")
     print(f"  Batch size    : {args.batch_size}")
     print()
@@ -483,7 +565,9 @@ def main() -> None:
     # ── Dry-run preview ────────────────────────────────────────────────────────
     if args.dry_run:
         for name, turns in conversations:
-            print(f"  [{len(turns):4d} turns]  {name}")
+            scope_label = _resolve_scope(name)
+            display_name = name if name != _NO_SPACE else "(no space)"
+            print(f"  [{len(turns):4d} turns]  {display_name}  →  {scope_label}")
             for t in turns[:2]:
                 print(f"             Q: {t.prompt[:90].rstrip()}")
                 print(f"             A: {t.response[:90].rstrip()}")
@@ -513,8 +597,11 @@ def main() -> None:
         total_errors   = 0
 
         for idx, (name, turns) in enumerate(conversations, 1):
-            label = f"[{idx}/{len(conversations)}] {name}"
-            print(f"{label} ({len(turns)} turns) ", end="", flush=True)
+            scope        = _resolve_scope(name)
+            display_name = name if name != _NO_SPACE else "(no space)"
+            label        = f"[{idx}/{len(conversations)}] {display_name}"
+            scope_suffix = f"  [{scope}]" if use_space_scopes else ""
+            print(f"{label} ({len(turns)} turns){scope_suffix} ", end="", flush=True)
             convo_accepted = 0
 
             for i in range(0, len(turns), args.batch_size):
@@ -524,7 +611,7 @@ def main() -> None:
                         client      = client,
                         gateway_url = args.gateway,
                         source_app  = f"import-{args.source}",
-                        scope       = args.scope,
+                        scope       = scope,
                         turns       = batch,
                     )
                     convo_accepted  += accepted

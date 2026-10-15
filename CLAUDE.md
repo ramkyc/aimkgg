@@ -47,11 +47,18 @@ specific — a past decision, a tool, a person, a configuration value.
 | `connectors/cli/wrap_ollama.sh` | Shell wrapper that intercepts `ollama run` | (sourced manually) |
 | `scripts/watch_local_dbs.py` | **Critical daemon** — polls Hermes/Opencode/Codex SQLite DBs every 30s, POSTs new turns to /ingest | `com.aimkgg.db-watcher` |
 | `scripts/import_cowork_sessions.py` | Nightly bulk importer of Cowork JSONL sessions | `com.aimkgg.cowork-import` |
-| `scripts/import_transcripts.py` | One-shot CLI bulk importer (Claude export, plain text, requeue) | (manual) |
+| `scripts/import_transcripts.py` | One-shot CLI bulk importer (Claude export, plain text, perplexity-json, requeue). For `--source perplexity-json`, omit `--scope` to use per-Space scope mapping from `config/scopes.yaml → perplexity_space_scopes`. | (manual) |
+| `scripts/perplexity_export.py` | Exports full Perplexity history via internal API (cookie auth). Tags each turn with `space:<SpaceName>`. Run first, then pipe output to `import_transcripts.py --source perplexity-json`. | (manual / called by launchd wrapper) |
+| `scripts/fetch_perplexity_cookie.py` | Reads Chrome's cookie store (Keychain-decrypted), writes `PPLX_COOKIE` to `.env`. Requires `browser-cookie3`. | (called by launchd wrapper) |
+| `scripts/launchd_perplexity_import.sh` | Nightly pipeline: fetch cookie → export → import. Replaces the old monthly reminder. | `com.aimkgg.perplexity-import` |
 | `scripts/start_neo4j.sh` | Starts Neo4j Docker container | `com.aimkgg.neo4j` |
 | `scripts/start_gateway.sh` | Starts uvicorn (manual fallback) | — |
 | `scripts/install_launchd.sh` | Registers all launchd agents | — |
-| `scripts/aimkgg.sh` | **Unified management CLI** — `start\|stop\|restart\|status\|logs` for all services | — |
+| `scripts/aimkgg.sh` | **Unified management CLI** — `start\|stop\|restart\|status\|logs\|pplx` for all services. `pplx` triggers Perplexity pipeline immediately. | — |
+| `scripts/check_graph_health.py` | **Read-only pollution health check.** Run anytime (safe, cheap) to detect recurrence of the 2026-07-18 graph pollution incident: cowork noise-marker rows/episodes, and abnormal duplicate-content group counts. Exit code 0=clean, 1=attention needed. | (manual; candidate for a periodic launchd check) |
+| `scripts/build_graph_cleanup_plan.py` | Read-only — classifies all Neo4j episodes into noise (cowork wrapper/bookkeeping, full purge) vs. duplicate-content groups (keep 1, delete rest). Writes `data/graph_cleanup_plan.json`. Run this before any cleanup to see current scope. | (manual) |
+| `scripts/execute_graph_cleanup.py` | Destructive (dry-run by default, needs `--execute`) — consumes the plan above and calls `Graphiti.remove_episode()` per uuid, with checkpointing/resume. `--category noise\|duplicate\|both`. | (manual) |
+| `scripts/purge_sqlite_noise_rows.py` | Destructive (dry-run by default) — deletes `app_id='cowork'` SQLite rows matching noise markers, regardless of extracted status. Run this BEFORE the extraction worker processes a backlog, to stop noise reaching the graph at all. | (manual) |
 
 **Rule: when you see an unfamiliar process name in `ps aux` or anywhere else, check `scripts/` and `connectors/` FIRST before asserting it is unknown or unrelated to this project.**
 
@@ -88,3 +95,7 @@ launchctl kickstart -k gui/$(id -u)/com.aimkgg.gateway
 - `watch_local_dbs.py` logging: stdout only — NO FileHandler. launchd redirects stdout→`logs/watcher.log`. Adding a FileHandler causes every line to appear twice.
 - `launchctl stop/start` requires the SERVICE LABEL, not the plist path. Using the path silently fails and the old process keeps running (check PIDs to confirm a restart actually worked).
 - Multiple `mcp_server.py` processes are normal — Claude.app spawns one per session. They're all harmless, all connect to the same gateway.
+- Perplexity Space→scope mapping lives in `config/scopes.yaml` under `perplexity_space_scopes`. Space names are case-sensitive and must match exactly. Any unlisted Space falls through to `default_scope: global:work`. Pass `--scope` explicitly to `import_transcripts.py` to bypass the mapping and bucket everything into one scope.
+- `fetch_perplexity_cookie.py` requires `browser-cookie3` (`uv pip install browser-cookie3`). It needs Keychain access — macOS will show an approval dialog on first run or if the key changes. Chrome must have been opened and logged into perplexity.ai at least once.
+- The nightly Perplexity pipeline (`com.aimkgg.perplexity-import`) writes its export to `data/pplx_export.json` (overwritten each run). The `USER` env var must be set in the plist — `browser-cookie3` uses it to locate `~/Library/Application Support/Google/Chrome`.
+- To run the Perplexity pipeline immediately without waiting for 03:00: `./scripts/aimkgg.sh pplx`

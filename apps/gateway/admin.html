@@ -240,6 +240,42 @@
     .skeleton { color: var(--muted); padding: 24px 16px; text-align: center; }
     .err { color: var(--red); padding: 12px 16px; font-size: 12px; }
 
+    /* ── Tab bar ── */
+    .tab-bar {
+      display: flex;
+      gap: 4px;
+      padding: 0 24px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+    .tab-btn {
+      background: none;
+      border: none;
+      border-bottom: 2px solid transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: .04em;
+      padding: 10px 16px;
+      cursor: pointer;
+      transition: color .15s, border-color .15s;
+      margin-bottom: -1px;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active {
+      color: var(--accent);
+      border-bottom-color: var(--accent);
+    }
+    .tab-btn .tab-icon { margin-right: 6px; }
+
+    /* ── Page sections ── */
+    /* display:contents makes children participate directly in main's grid */
+    .page { display: none; }
+    .page.active { display: contents; }
+    /* Ensure two-col inside a display:contents page still lays out correctly */
+    .page.active .two-col { display: grid; }
+
     /* ─── Context Probe ─── */
     #probe-section {
       background: var(--surface);
@@ -358,104 +394,117 @@
   </div>
 </header>
 
+<nav class="tab-bar">
+  <button class="tab-btn active" id="tab-dashboard" onclick="switchTab('dashboard')">
+    <span class="tab-icon">◈</span>Dashboard
+  </button>
+  <button class="tab-btn" id="tab-inspector" onclick="switchTab('inspector')">
+    <span class="tab-icon">◎</span>Memory Inspector
+  </button>
+</nav>
+
 <main>
 
-  <!-- ── Health chips ── -->
-  <div id="health-bar">
-    <div class="chip"><div class="dot amber pulse"></div>Loading…</div>
-  </div>
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <!-- PAGE: Dashboard                                                    -->
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="page active" id="page-dashboard">
 
-  <!-- ── Stat cards ── -->
-  <div class="cards" id="cards">
-    <div class="card"><div class="card-label">Total Events</div><div class="card-value">—</div></div>
-    <div class="card"><div class="card-label">Extracted</div><div class="card-value">—</div></div>
-    <div class="card"><div class="card-label">Pending Extraction</div><div class="card-value">—</div></div>
-    <div class="card"><div class="card-label">Last 24 h</div><div class="card-value">—</div></div>
-  </div>
+    <!-- ── Health chips ── -->
+    <div id="health-bar">
+      <div class="chip"><div class="dot amber pulse"></div>Loading…</div>
+    </div>
 
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <!-- CONTEXT PROBE — type a prompt, see what memory would be injected       -->
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <div id="probe-section">
-    <div class="panel-header">
-      ◎ Context Probe — verify what gets injected for any prompt
+    <!-- ── Stat cards ── -->
+    <div class="cards" id="cards">
+      <div class="card"><div class="card-label">Total Events</div><div class="card-value">—</div></div>
+      <div class="card"><div class="card-label">Extracted</div><div class="card-value">—</div></div>
+      <div class="card"><div class="card-label">Pending Extraction</div><div class="card-value">—</div></div>
+      <div class="card"><div class="card-label">Last 24 h</div><div class="card-value">—</div></div>
     </div>
-    <div id="probe-hint">
-      Type any topic or question. Click Probe to see the exact [MEMORY CONTEXT] block
-      that would be injected into the model's system prompt right now.
-    </div>
-    <div class="probe-input-row">
-      <textarea id="probe-prompt" placeholder="e.g.  What do you know about my trading bots?&#10;       What Python libraries do I prefer?&#10;       Remind me about the aimkgg gateway setup."></textarea>
-      <div class="probe-controls">
-        <select id="probe-scope">
-          <option value="project:aimkgg">project:aimkgg</option>
-          <option value="global:work">global:work</option>
-          <option value="global:personal">global:personal</option>
-          <!-- options are replaced dynamically by fetchStats() -->
-        </select>
-        <button id="probe-btn" onclick="runProbe()">⚡ Probe Memory</button>
+
+    <!-- ── Source + Scope breakdown ── -->
+    <div class="two-col">
+      <div class="panel" id="source-panel">
+        <div class="panel-header">By Source App <span class="badge" id="source-count">—</span></div>
+        <div class="skeleton">Loading…</div>
+      </div>
+      <div class="panel" id="scope-panel">
+        <div class="panel-header">By Scope <span class="badge" id="scope-count">—</span></div>
+        <div class="skeleton">Loading…</div>
       </div>
     </div>
 
-    <div id="probe-result">
-      <div class="probe-stats-bar" id="probe-stats"></div>
-      <pre id="probe-context-block"></pre>
-    </div>
-  </div>
-
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <!-- INJECTION QUALITY — recent retrievals with per-event context stats     -->
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <div class="panel" id="injections-panel">
-    <div class="panel-header">
-      Recent Memory Injections
-      <div style="display:flex;gap:8px;align-items:center;">
-        <select id="inj-scope" onchange="fetchInjections()"
-          style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
-          <option value="">All scopes</option>
-          <option value="project:aimkgg">project:aimkgg</option>
-          <option value="global:work">global:work</option>
-        </select>
-        <span class="badge" id="inj-count">—</span>
+    <!-- ── Recent Events feed ── -->
+    <div class="panel" id="events-panel">
+      <div class="panel-header">
+        All Recent Events
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="filter-app" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+            <option value="">All sources</option>
+          </select>
+          <select id="filter-extracted" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+            <option value="">All</option>
+            <option value="false">Pending only</option>
+            <option value="true">Extracted only</option>
+          </select>
+        </div>
       </div>
-    </div>
-    <div class="skeleton">Loading…</div>
-  </div>
-
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <!-- Source + Scope breakdown                                               -->
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <div class="two-col">
-    <div class="panel" id="source-panel">
-      <div class="panel-header">By Source App <span class="badge" id="source-count">—</span></div>
       <div class="skeleton">Loading…</div>
     </div>
 
-    <div class="panel" id="scope-panel">
-      <div class="panel-header">By Scope <span class="badge" id="scope-count">—</span></div>
-      <div class="skeleton">Loading…</div>
-    </div>
-  </div>
+  </div><!-- /page-dashboard -->
 
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <!-- Recent Events feed                                                      -->
-  <!-- ═══════════════════════════════════════════════════════════════════════ -->
-  <div class="panel" id="events-panel">
-    <div class="panel-header">
-      All Recent Events
-      <div style="display:flex;gap:8px;align-items:center;">
-        <select id="filter-app" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
-          <option value="">All sources</option>
-        </select>
-        <select id="filter-extracted" onchange="refresh()" style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
-          <option value="">All</option>
-          <option value="false">Pending only</option>
-          <option value="true">Extracted only</option>
-        </select>
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <!-- PAGE: Memory Inspector                                             -->
+  <!-- ══════════════════════════════════════════════════════════════════ -->
+  <div class="page" id="page-inspector">
+
+    <!-- ── Context Probe ── -->
+    <div id="probe-section">
+      <div class="panel-header">
+        ◎ Context Probe — verify what gets injected for any prompt
+      </div>
+      <div id="probe-hint">
+        Type any topic or question. Click Probe to see the exact [MEMORY CONTEXT] block
+        that would be injected into the model's system prompt right now.
+      </div>
+      <div class="probe-input-row">
+        <textarea id="probe-prompt" placeholder="e.g.  What do you know about my trading bots?&#10;       What Python libraries do I prefer?&#10;       Remind me about the aimkgg gateway setup."></textarea>
+        <div class="probe-controls">
+          <select id="probe-scope">
+            <option value="project:aimkgg">project:aimkgg</option>
+            <option value="global:work">global:work</option>
+            <option value="global:personal">global:personal</option>
+            <!-- options are replaced dynamically by fetchStats() -->
+          </select>
+          <button id="probe-btn" onclick="runProbe()">⚡ Probe Memory</button>
+        </div>
+      </div>
+      <div id="probe-result">
+        <div class="probe-stats-bar" id="probe-stats"></div>
+        <pre id="probe-context-block"></pre>
       </div>
     </div>
-    <div class="skeleton">Loading…</div>
-  </div>
+
+    <!-- ── Recent Memory Injections ── -->
+    <div class="panel" id="injections-panel">
+      <div class="panel-header">
+        Recent Memory Injections
+        <div style="display:flex;gap:8px;align-items:center;">
+          <select id="inj-scope" onchange="fetchInjections()"
+            style="background:var(--surface2);border:1px solid var(--border);color:var(--text);padding:3px 8px;border-radius:6px;font-family:inherit;font-size:11px;">
+            <option value="">All scopes</option>
+            <option value="project:aimkgg">project:aimkgg</option>
+            <option value="global:work">global:work</option>
+          </select>
+          <span class="badge" id="inj-count">—</span>
+        </div>
+      </div>
+      <div class="skeleton">Loading…</div>
+    </div>
+
+  </div><!-- /page-inspector -->
 
 </main>
 
@@ -873,11 +922,25 @@ document.getElementById('probe-prompt').addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') runProbe();
 });
 
+// ── Tab navigation ────────────────────────────────────────────────────────────
+
+function switchTab(name) {
+  document.querySelectorAll('.tab-btn').forEach(btn => btn.classList.remove('active'));
+  document.getElementById(`tab-${name}`).classList.add('active');
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.getElementById(`page-${name}`).classList.add('active');
+  // Lazy-load injections on first visit to inspector
+  if (name === 'inspector') fetchInjections();
+}
+
 // ── Main refresh ──────────────────────────────────────────────────────────────
 
 async function refresh() {
   document.getElementById('refresh-info').textContent = 'Refreshing…';
-  await Promise.all([fetchHealth(), fetchStats(), fetchInjections(), fetchEvents()]);
+  const inspectorActive = document.getElementById('page-inspector').classList.contains('active');
+  const tasks = [fetchHealth(), fetchStats(), fetchEvents()];
+  if (inspectorActive) tasks.push(fetchInjections());
+  await Promise.all(tasks);
   const now = new Date().toLocaleTimeString(undefined,
     { hour: '2-digit', minute: '2-digit', second: '2-digit' });
   document.getElementById('refresh-info').textContent = `Updated ${now}`;

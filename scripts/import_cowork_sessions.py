@@ -26,7 +26,7 @@ Usage
   python scripts/import_cowork_sessions.py --reset
 
   # Override the default scan directories
-  python scripts/import_cowork_sessions.py --sessions-dir ~/.claude/projects ~/Library/Application\ Support/Claude/local-agent-mode-sessions
+  python scripts/import_cowork_sessions.py --sessions-dir ~/.claude/projects "~/Library/Application Support/Claude/local-agent-mode-sessions"
 """
 
 from __future__ import annotations
@@ -34,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone, timedelta
@@ -55,42 +56,57 @@ BATCH_SIZE   = 20
 POLITE_DELAY = 0.1   # seconds between batch POSTs
 DEFAULT_SCOPE = "global:work"
 
+# ── Session-group → scope map ──────────────────────────────────────────────────
+# Cowork local-agent-mode sessions use UUIDs in their paths with no project name.
+# Map the stable group UUID (first path component after local-agent-mode-sessions/)
+# to the correct memory scope.  Add a new entry whenever you start a Cowork
+# workspace for a new project.
+#
+# Find the group UUID: look at the path of any session JSONL under
+#   ~/Library/Application Support/Claude/local-agent-mode-sessions/<GROUP-UUID>/...
+# or run:
+#   python3 scripts/import_cowork_sessions.py --dry-run 2>&1 | head -30
+# and note the encoded parent path; the first UUID segment is the group UUID.
+
+SESSION_GROUP_SCOPE_MAP: dict[str, str] = {
+    "716e3341-901f-4a09-a16e-5fe638bd1709": "project:crk_fyers",
+}
+
+_GROUP_UUID_RE = re.compile(r"local-agent-mode-sessions/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/")
+
 # ── Scope detection ────────────────────────────────────────────────────────────
 
 def _scope_from_session_path(path: Path) -> str:
     """
     Infer the memory scope from a Cowork session file's location.
 
-    ~/.claude/projects/<ENCODED-PATH>/<session-id>.jsonl
-    The parent directory name encodes the absolute project path with '/' → '-',
-    e.g. '-Users-ramakrishna-Developer-aimkgg' → project is 'aimkgg'.
+    Detection order:
+    1. Session group UUID map (SESSION_GROUP_SCOPE_MAP) — for Cowork
+       local-agent-mode-sessions workspaces where the project name is not
+       encoded in the path.
+    2. Encoded parent directory — ~/.claude/projects/ sessions encode the
+       project path as '-Users-ramakrishna-Developer-<project>'.
 
-    For local-agent-mode-sessions paths the structure is different; fall back
-    to global:work for those so only explicitly project-identified sessions
-    get a project scope.
-
-    Returns 'project:<name>' when the path encodes a recognisable Developer/
-    project directory, otherwise 'global:work'.
+    Returns 'project:<name>' when a project is detected, else 'global:work'.
     """
+    path_str = str(path)
+
+    # 1. Session group UUID map
+    m = _GROUP_UUID_RE.search(path_str)
+    if m:
+        group_uuid = m.group(1)
+        if group_uuid in SESSION_GROUP_SCOPE_MAP:
+            return SESSION_GROUP_SCOPE_MAP[group_uuid]
+
+    # 2. Encoded parent path — ~/.claude/projects/ style
     parent = path.parent.name   # e.g. "-Users-ramakrishna-Developer-aimkgg"
-
-    # Only handle ~/.claude/projects/ style encoded paths (start with "-Users-")
-    if not parent.startswith("-Users-") and not parent.startswith("-home-"):
-        return DEFAULT_SCOPE
-
-    # The encoded path uses '-' as separator.  The Developer/<project> segment
-    # is always the last two components.  Split on '-Developer-' to isolate the
-    # project name; handle sub-paths like '-Developer-myproject-subdir' by
-    # taking the first component after the split.
-    marker = "-Developer-"
-    if marker not in parent:
-        return DEFAULT_SCOPE
-
-    after_dev = parent.split(marker, 1)[1]   # e.g. "aimkgg" or "fyers_crk-subdir"
-    # Take only the first path component (top-level project directory)
-    project_name = after_dev.split("-")[0]
-    if project_name:
-        return f"project:{project_name}"
+    if parent.startswith("-Users-") or parent.startswith("-home-"):
+        marker = "-Developer-"
+        if marker in parent:
+            after_dev = parent.split(marker, 1)[1]
+            project_name = after_dev.split("-")[0]
+            if project_name:
+                return f"project:{project_name}"
 
     return DEFAULT_SCOPE
 
@@ -138,20 +154,30 @@ def _extract_text(content) -> str:
 
 def _is_tool_noise(text: str) -> bool:
     """
-    Return True for internal Cowork tool-call observation messages that are
+    Return True for internal Cowork tool-call/observer messages that are
     not real conversation turns and should not be ingested.
-    These appear as assistant messages containing Cowork's XML observation
-    wrappers (e.g. <observed_from_primary_session>, tool result blocks, etc.).
+    These appear as both assistant messages (XML wrappers at the very start,
+    e.g. <observed_from_primary_session>, tool result blocks) and as
+    background-observer user messages, which instead open with a "Hello
+    memory agent, you are continuing to observe..." preamble sentence
+    before the <observed_from_primary_session> wrapper — so that marker is
+    checked for containment near the start, not just as a strict prefix.
+    Also covers the "--- MODE SWITCH: PROGRESS SUMMARY ---" checkpoint
+    messages Cowork injects to request an internal progress recap — these
+    are bookkeeping prompts, not something the user typed.
     """
     if not text:
         return True
     stripped = text.lstrip()
-    return (
+    if (
         stripped.startswith("<observed_from_primary_session>")
         or stripped.startswith("<tool_result")
         or stripped.startswith("<function_results>")
         or stripped.startswith("<system-reminder>")
-    )
+        or stripped.startswith("--- MODE SWITCH: PROGRESS SUMMARY ---")
+    ):
+        return True
+    return "<observed_from_primary_session>" in stripped[:500]
 
 
 def parse_jsonl(path: Path) -> dict:
@@ -187,7 +213,7 @@ def parse_jsonl(path: Path) -> dict:
                     content = obj.get("message", {}).get("content", "")
                     text = _extract_text(content)
                     ts   = obj.get("timestamp", "")
-                    if text:
+                    if text and not _is_tool_noise(text):
                         messages.append(("user", text, ts))
                         if timestamp is None:
                             timestamp = ts
@@ -278,7 +304,7 @@ def post_batch(client: httpx.Client, turns: list[dict], scope: str, dry_run: boo
         resp = client.post(
             f"{GATEWAY_URL}/ingest",
             json={"source_app": "cowork", "scope": scope, "events": turns},
-            timeout=30,
+            timeout=300,
         )
         resp.raise_for_status()
         return len(turns)

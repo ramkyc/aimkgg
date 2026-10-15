@@ -164,35 +164,42 @@ class TranscriptSearch:
 
     def _fallback_search(self, query: str, scope: str | None, limit: int) -> list[str]:
         """Simple LIKE search used when Ollama is unavailable."""
-        keywords = [w for w in query.split() if len(w) > 4][:5]
-        if not keywords:
-            return []
+        keywords = [w for w in query.split() if len(w) > 2][:5]
         try:
             conn = self._get_connection()
             try:
-                conditions = " OR ".join(
-                    ["prompt LIKE ? OR response LIKE ?" for _ in keywords]
-                )
-                params: list = []
-                for kw in keywords:
-                    params += [f"%{kw}%", f"%{kw}%"]
                 base = "(request_type IS NULL OR request_type != 'retrieve')"
-                if scope:
-                    conditions = f"{base} AND scope = ? AND ({conditions})"
-                    params = [scope] + params
+                scope_clause = " AND scope = ?" if scope else ""
+                scope_params: list = [scope] if scope else []
+
+                if not keywords:
+                    # Generic query (e.g. "what do you know") — return most recent rows
+                    sql = (
+                        f"SELECT prompt, response, event_summary FROM events "
+                        f"WHERE {base}{scope_clause} "
+                        f"ORDER BY timestamp DESC LIMIT {limit}"
+                    )
+                    rows = conn.execute(sql, scope_params).fetchall()
                 else:
-                    conditions = f"{base} AND ({conditions})"
-                sql = (
-                    f"SELECT prompt, response, event_summary FROM events "
-                    f"WHERE {conditions} ORDER BY timestamp DESC LIMIT {limit}"
-                )
-                rows = conn.execute(sql, params).fetchall()
+                    # Search prompt, response, and event_summary for keyword matches
+                    conditions = " OR ".join(
+                        ["prompt LIKE ? OR response LIKE ? OR event_summary LIKE ?" for _ in keywords]
+                    )
+                    params: list = []
+                    for kw in keywords:
+                        params += [f"%{kw}%", f"%{kw}%", f"%{kw}%"]
+                    full_cond = f"{base}{scope_clause} AND ({conditions})"
+                    sql = (
+                        f"SELECT prompt, response, event_summary FROM events "
+                        f"WHERE {full_cond} ORDER BY timestamp DESC LIMIT {limit}"
+                    )
+                    rows = conn.execute(sql, scope_params + params).fetchall()
+
                 results = []
                 for r in rows:
                     if r['event_summary']:
                         results.append(r['event_summary'])
                     else:
-                        # Extract a window around the first keyword match in the response
                         results.append(_extract_window(r['response'], keywords))
                 return results
             finally:

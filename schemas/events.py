@@ -116,6 +116,7 @@ class EventRecord(BaseModel):
     mem_snippets: int = 0                     # transcript snippets injected
     retrieval_ms: int | None = None           # None = not a retrieval request
     event_summary: str | None = None          # Ollama-generated summary, set at ingest time
+    content_hash: str | None = None           # sha256(app_id|session_id|prompt|response) — real dedup key
 
     model_config = ConfigDict(from_attributes=True)
 

@@ -6,10 +6,11 @@
 #
 # What gets installed
 # ───────────────────
-#   com.aimkgg.neo4j            — one-shot at login, starts the Docker container
-#   com.aimkgg.gateway          — persistent, auto-restarts uvicorn if it exits
-#   com.aimkgg.cowork-import    — at every login, imports new Cowork sessions
-#   com.aimkgg.graphify-import  — WatchPaths on GRAPH_REPORT.md files; fires on graphify rebuild
+#   com.aimkgg.neo4j              — one-shot at login, starts the Docker container
+#   com.aimkgg.gateway            — persistent, auto-restarts uvicorn if it exits
+#   com.aimkgg.cowork-import      — at every login, imports new Cowork sessions
+#   com.aimkgg.graphify-import    — WatchPaths on GRAPH_REPORT.md files; fires on graphify rebuild
+#   com.aimkgg.perplexity-import  — nightly at 03:00, auto-fetches cookie + exports + imports
 #
 # Logs land in:  <project>/logs/
 #
@@ -36,6 +37,7 @@ chmod +x "${SCRIPT_DIR}/launchd_gateway.sh"
 chmod +x "${SCRIPT_DIR}/launchd_cowork_import.sh"
 chmod +x "${SCRIPT_DIR}/launchd_graphify_import.sh"
 chmod +x "${SCRIPT_DIR}/remind_perplexity_export.sh"
+chmod +x "${SCRIPT_DIR}/launchd_perplexity_import.sh"
 
 # ── PATH for launchd (minimal environment by default) ─────────────────────────
 LAUNCHD_PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
@@ -223,6 +225,7 @@ cat > "${GRAPHIFY_PLIST}" << PLIST
         <string>${HOME}/Developer/fyers_crk/openalgo/graphify-out/GRAPH_REPORT.md</string>
         <string>${HOME}/Developer/fyers_cs/openalgo/graphify-out/GRAPH_REPORT.md</string>
         <string>${HOME}/Developer/options_data/graphify-out/GRAPH_REPORT.md</string>
+        <string>${HOME}/Developer/aimkgg/graphify-out/GRAPH_REPORT.md</string>
         <string>${HOME}/Developer/research/graphify-out/GRAPH_REPORT.md</string>
     </array>
 
@@ -255,9 +258,9 @@ cat > "${GRAPHIFY_PLIST}" << PLIST
 PLIST
 
 # ─────────────────────────────────────────────────────────────────────────────
-# 5. com.aimkgg.perplexity-reminder  (1st of each month, macOS notification)
+# 5. com.aimkgg.perplexity-import  (nightly at 03:00 — auto cookie fetch + import)
 # ─────────────────────────────────────────────────────────────────────────────
-PPLX_PLIST="${LAUNCH_AGENTS}/com.aimkgg.perplexity-reminder.plist"
+PPLX_PLIST="${LAUNCH_AGENTS}/com.aimkgg.perplexity-import.plist"
 
 echo "Writing ${PPLX_PLIST}…"
 cat > "${PPLX_PLIST}" << PLIST
@@ -267,24 +270,29 @@ cat > "${PPLX_PLIST}" << PLIST
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.aimkgg.perplexity-reminder</string>
+    <string>com.aimkgg.perplexity-import</string>
 
     <key>ProgramArguments</key>
     <array>
         <string>/bin/bash</string>
-        <string>${SCRIPT_DIR}/remind_perplexity_export.sh</string>
+        <string>${SCRIPT_DIR}/launchd_perplexity_import.sh</string>
     </array>
 
-    <!-- Fire on the 1st of every month at 09:00 -->
+    <key>WorkingDirectory</key>
+    <string>${PROJECT_ROOT}</string>
+
+    <!-- Daily at 10:00 local time -->
     <key>StartCalendarInterval</key>
     <dict>
-        <key>Day</key>
-        <integer>1</integer>
         <key>Hour</key>
-        <integer>9</integer>
+        <integer>10</integer>
         <key>Minute</key>
         <integer>0</integer>
     </dict>
+
+    <!-- One-shot: do not restart -->
+    <key>KeepAlive</key>
+    <false/>
 
     <key>EnvironmentVariables</key>
     <dict>
@@ -292,12 +300,14 @@ cat > "${PPLX_PLIST}" << PLIST
         <string>${LAUNCHD_PATH}</string>
         <key>HOME</key>
         <string>${HOME}</string>
+        <key>USER</key>
+        <string>$(id -un)</string>
     </dict>
 
     <key>StandardOutPath</key>
-    <string>${LOG_DIR}/perplexity-reminder.log</string>
+    <string>${LOG_DIR}/perplexity-import.log</string>
     <key>StandardErrorPath</key>
-    <string>${LOG_DIR}/perplexity-reminder-error.log</string>
+    <string>${LOG_DIR}/perplexity-import.log</string>
 </dict>
 </plist>
 PLIST
@@ -331,7 +341,7 @@ launchctl load "${COWORK_PLIST}"
 echo "Loading com.aimkgg.graphify-import…"
 launchctl load "${GRAPHIFY_PLIST}"
 
-echo "Loading com.aimkgg.perplexity-reminder…"
+echo "Loading com.aimkgg.perplexity-import…"
 launchctl load "${PPLX_PLIST}"
 
 echo ""
@@ -344,8 +354,8 @@ echo "     com.aimkgg.db-watcher       — persistent, polls Hermes/Opencode/Cod
 echo "     com.aimkgg.cowork-import    — at every login, imports new Cowork sessions"
 echo ""
 echo "   Auxiliary agents:"
-echo "     com.aimkgg.graphify-import  — WatchPaths on GRAPH_REPORT.md, fires on graphify rebuild"
-echo "     com.aimkgg.perplexity-reminder — 1st of each month, reminds you to export Perplexity"
+echo "     com.aimkgg.graphify-import    — WatchPaths on GRAPH_REPORT.md, fires on graphify rebuild"
+echo "     com.aimkgg.perplexity-import  — nightly at 03:00, auto-fetches cookie + exports + imports"
 echo ""
 echo "   Logs:"
 echo "     ${LOG_DIR}/neo4j-launchd.log"
@@ -353,6 +363,7 @@ echo "     ${LOG_DIR}/gateway-launchd.log"
 echo "     ${LOG_DIR}/watcher.log"
 echo "     ${LOG_DIR}/cowork-import.log"
 echo "     ${LOG_DIR}/graphify-import.log"
+echo "     ${LOG_DIR}/perplexity-import.log"
 echo ""
 echo "   Manage everything:"
 echo "     ./scripts/aimkgg.sh status   # check all services"

@@ -49,3 +49,60 @@ project_scope_detection:
   # known_projects:
   #   /Users/ramakrishna/Developer/aimkgg: ai-memory-gateway
   #   /Users/ramakrishna/Developer/some-other-project: other-project
+
+# ── Perplexity Space → scope mapping ──────────────────────────────────────────
+# Controls how perplexity_export.py + import_transcripts.py assign scopes.
+#
+# Rules:
+#   - Spaces that map to a real ongoing project use project:<name> (isolated —
+#     retrieval stays within that namespace only, no global:work bleed-in).
+#   - Broad reference / research spaces stay in global:work (searched in every
+#     work session, so the knowledge is always available).
+#   - Personal / life-admin spaces go to global:personal (never injected into
+#     technical sessions unless you explicitly probe that scope).
+#   - default_scope catches any Space not listed here.
+#
+# Edit this file freely — changes take effect on the next import run.
+# Space names must match exactly what appears in Perplexity (case-sensitive).
+
+perplexity_space_scopes:
+  default_scope: "global:work"
+
+  spaces:
+    # ── Project-scoped (isolated namespaces) ───────────────────────────────────
+    "AI conversations knowledge graph": "project:aimkgg"
+    "Backtesting with local AI":        "project:backtesting"
+    "Large Cap Stock Watch":            "project:trading"
+    "Stocks to watch":                  "project:trading"
+    "Trading Ideas":                    "project:trading"
+    "OpenAlgo Installation":            "project:openalgo"
+    "Mac_highliter":                    "project:mac_highliter"
+    "Defense Project":                  "project:defense"
+    "Emacs AI Workspace":               "project:emaw"
+    "Automated video generation":       "project:avp"
+    
+
+    # ── Personal (never injected into work/project sessions) ──────────────────
+    "Monthly Expenses & Receipts watch": "global:personal"
+    "English Language skills":           "global:personal"
+    "Home Device Maintenance Automation": "global:personal"
+
+    # ── General work knowledge (pooled into every work session) ───────────────
+    # These are listed explicitly for clarity; they all resolve to the default.
+    "General Queries":            "global:work"
+    "Understanding GitHub repos": "global:work"
+    "Interesting Commands":       "global:work"
+    "Github Research":            "global:work"
+    "Context compressor":         "global:work"
+    "Data analysis":              "global:work"
+    "Training AI Models":         "global:work"
+    "Working with Hermes":        "global:work"
+    "Content Media Business":     "global:work"
+    "Automating Workflows":       "global:work"
+    "Vector-less RAG":            "global:work"
+    "AI related business ideas":  "global:work"
+    "Working with Claude":        "global:work"
+    "Autoresearch":               "global:work"
+    "Understanding UV installation": "global:work"
+    "AI Skills Research":         "global:work"
+    "Bookmarks":                  "global:work"

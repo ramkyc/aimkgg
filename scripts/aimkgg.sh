@@ -6,13 +6,15 @@
 #   ./scripts/aimkgg.sh stop
 #   ./scripts/aimkgg.sh restart
 #   ./scripts/aimkgg.sh status
-#   ./scripts/aimkgg.sh logs [gateway|watcher|cowork|neo4j|all]
+#   ./scripts/aimkgg.sh logs [gateway|watcher|cowork|neo4j|perplexity|all]
+#   ./scripts/aimkgg.sh pplx   — run the Perplexity import pipeline right now
 #
 # Services managed (in dependency order):
-#   com.aimkgg.neo4j          — Neo4j Docker container
-#   com.aimkgg.gateway        — FastAPI on port 9000
-#   com.aimkgg.db-watcher     — Hermes/Opencode/Codex SQLite watcher
-#   com.aimkgg.cowork-import  — Nightly Cowork session importer
+#   com.aimkgg.neo4j              — Neo4j Docker container
+#   com.aimkgg.gateway            — FastAPI on port 9000
+#   com.aimkgg.db-watcher         — Hermes/Opencode/Codex SQLite watcher
+#   com.aimkgg.cowork-import      — at-login Cowork session importer
+#   com.aimkgg.perplexity-import  — nightly Perplexity export + import (03:00)
 
 set -euo pipefail
 
@@ -26,6 +28,7 @@ START_ORDER=(
     "com.aimkgg.gateway"
     "com.aimkgg.db-watcher"
     "com.aimkgg.cowork-import"
+    "com.aimkgg.perplexity-import"
 )
 
 _service_pid() {
@@ -146,17 +149,23 @@ cmd_logs() {
     local service="${1:-gateway}"
     cd "$PROJECT_DIR"
     case "$service" in
-        gateway) tail -f logs/gateway-launchd.log ;;
-        watcher) tail -f logs/watcher.log ;;
-        cowork)  tail -f logs/cowork-import.log ;;
-        neo4j)   tail -f logs/neo4j-launchd.log ;;
-        all)     tail -f logs/gateway-launchd.log logs/watcher.log logs/cowork-import.log ;;
+        gateway)    tail -f logs/gateway-launchd.log ;;
+        watcher)    tail -f logs/watcher.log ;;
+        cowork)     tail -f logs/cowork-import.log ;;
+        neo4j)      tail -f logs/neo4j-launchd.log ;;
+        perplexity) tail -f logs/perplexity-import.log ;;
+        all)        tail -f logs/gateway-launchd.log logs/watcher.log logs/cowork-import.log logs/perplexity-import.log ;;
         *)
             echo "Unknown service: $service"
-            echo "Options: gateway, watcher, cowork, neo4j, all"
+            echo "Options: gateway, watcher, cowork, neo4j, perplexity, all"
             exit 1
             ;;
     esac
+}
+
+cmd_pplx() {
+    echo "Running Perplexity import pipeline now…"
+    bash "${SCRIPT_DIR}/launchd_perplexity_import.sh"
 }
 
 case "${1:-}" in
@@ -165,14 +174,16 @@ case "${1:-}" in
     restart) cmd_restart ;;
     status)  cmd_status ;;
     logs)    cmd_logs "${2:-}" ;;
+    pplx)    cmd_pplx ;;
     *)
-        echo "Usage: $(basename "$0") {start|stop|restart|status|logs [gateway|watcher|cowork|neo4j|all]}"
+        echo "Usage: $(basename "$0") {start|stop|restart|status|logs [gateway|watcher|cowork|neo4j|perplexity|all]|pplx}"
         echo ""
         echo "  start    — start all services (in dependency order)"
         echo "  stop     — stop all services (in reverse order)"
         echo "  restart  — force-kill and restart all services"
         echo "  status   — show PID / last-exit for each service + gateway health"
         echo "  logs     — tail logs (default: gateway)"
+        echo "  pplx     — run Perplexity import pipeline right now (fetch cookie → export → import)"
         exit 1
         ;;
 esac

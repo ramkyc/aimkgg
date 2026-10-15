@@ -15,6 +15,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import time
 import uuid
@@ -230,15 +231,33 @@ async def chat(
     )
 
 
+def _content_hash(source_app: str, turn) -> str:
+    """
+    Deterministic hash derived from content, used as the dedup key for
+    /ingest — NOT as event_id. event_id stays a random UUID per row (matching
+    the ~26k+ legacy rows already stored that way); content_hash is a
+    separate column so re-POSTing the same turn (e.g. a nightly exporter that
+    re-sends full history with no dedup state of its own) can be matched
+    against both old and new rows via content_hash_exists().
+    """
+    key = f"{source_app}|{turn.session_id}|{turn.prompt}|{turn.response}"
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
 @router.post("/ingest", response_model=IngestResponse)
 async def ingest(
     req: IngestRequest,
     db=Depends(get_db),
     http_client: httpx.AsyncClient = Depends(get_http_client),
 ) -> IngestResponse:
-    """Bulk import past conversation transcripts."""
+    """Bulk import past conversation transcripts. Duplicate (source_app,
+    session_id, prompt, response) turns are skipped — see _content_hash."""
     event_ids: list[str] = []
     for turn in req.events:
+        content_hash = _content_hash(req.source_app, turn)
+        if await db.content_hash_exists(content_hash):
+            continue
+
         # Generate summary inline — ingest is not latency-sensitive and we want
         # event_summary to be populated immediately so snippet search is never
         # working with a partially-written corpus.
@@ -255,6 +274,7 @@ async def ingest(
             tags=turn.tags,
             extracted=False,
             event_summary=summary,
+            content_hash=content_hash,
         )
         await db.save_event(record)
         event_ids.append(record.event_id)

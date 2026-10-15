@@ -75,13 +75,28 @@ PROJECTS: list[ProjectConfig] = [
     ),
     ProjectConfig(
         name        = "fyers_cs/openalgo",
-        graphify_out = Path.home() / "Developer/fyers_cs/openalgo/graphify-out",
+        graphify_out = Path.home() / "Developer/fyers_cs/graphify-out",
         scope       = "project:fyers_cs",
     ),
     ProjectConfig(
         name        = "options_data",
         graphify_out = Path.home() / "Developer/options_data/graphify-out",
         scope       = "project:options_data",
+    ),
+    ProjectConfig(
+        name        = "aimkgg",
+        graphify_out = Path.home() / "Developer/aimkgg/graphify-out",
+        scope       = "project:aimkgg",
+    ),
+    ProjectConfig(
+        name        = "crk_fyers",
+        graphify_out = Path.home() / "Developer/crk_fyers/graphify-out",
+        scope       = "project:crk_fyers",
+    ),
+    ProjectConfig(
+        name        = "cs_fyers",
+        graphify_out = Path.home() / "Developer/cs_fyers/graphify-out",
+        scope       = "project:cs_fyers",
     ),
     ProjectConfig(
         name        = "research",

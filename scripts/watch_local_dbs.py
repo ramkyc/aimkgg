@@ -50,6 +50,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
@@ -80,6 +81,14 @@ OPENCODE_SCOPE = os.environ.get("OPENCODE_SCOPE", "global:work")
 CODEX_HOME      = Path(os.environ.get("CODEX_HOME", str(Path.home() / ".codex")))
 CODEX_STATE_DB  = CODEX_HOME / "state_5.sqlite"
 CODEX_SCOPE     = os.environ.get("CODEX_SCOPE", "global:work")
+
+ANTIGRAW_DIRS = [
+    Path.home() / ".gemini" / "antigravity" / "brain",
+    Path.home() / ".gemini" / "antigravity-backup" / "brain",
+    Path.home() / ".gemini" / "antigravity-ide" / "brain",
+]
+ANTIGRAW_SCOPE = os.environ.get("ANTIGRAW_SCOPE", "global:work")
+ANTIGRAW_HISTORICAL_FILE = _ROOT / "data" / "antigravity_imported.json"
 
 
 # ── CWD-based scope inference ──────────────────────────────────────────────────
@@ -161,12 +170,19 @@ logger = logging.getLogger("aimkgg.watcher")
 
 def load_state() -> dict:
     """Load persisted last-seen IDs from disk."""
+    state = {"hermes": {"last_id": 0}, "opencode": {"last_id": 0}, "codex": {"last_ts": 0}, "antigravity": {"sessions": {}}}
     if STATE_FILE.exists():
         try:
-            return json.loads(STATE_FILE.read_text())
+            loaded = json.loads(STATE_FILE.read_text())
+            # Safely merge to support older state file formats
+            for k, v in loaded.items():
+                if isinstance(v, dict):
+                    state.setdefault(k, {}).update(v)
+                else:
+                    state[k] = v
         except Exception as exc:
             logger.warning("Could not read state file (%s), starting fresh", exc)
-    return {"hermes": {"last_id": 0}, "opencode": {"last_id": 0}}
+    return state
 
 
 def save_state(state: dict) -> None:
@@ -640,6 +656,127 @@ async def post_turns(
     return False
 
 
+def clean_antigravity_prompt(text: str) -> str:
+    """Clean prompt of XML <USER_REQUEST> wrappers and meta blocks."""
+    if not text:
+        return ""
+    match = re.search(r"<USER_REQUEST>(.*?)</USER_REQUEST>", text, re.DOTALL)
+    if match:
+        return match.group(1).strip()
+    return text.strip()
+
+
+def parse_antigravity_turns(path: Path) -> list[dict]:
+    """
+    Parse an Antigravity transcript.jsonl file into complete turns.
+    Each turn is {"prompt": str, "response": str, "timestamp": str}.
+    Only returns fully completed turns (i.e. those with a response).
+    """
+    turns = []
+    current_prompt = None
+    current_response_parts = []
+    current_timestamp = None
+
+    def save_current_turn():
+        nonlocal current_prompt, current_response_parts, current_timestamp
+        if current_prompt and current_response_parts:
+            response_text = "\n\n".join(current_response_parts).strip()
+            if response_text:
+                turns.append({
+                    "prompt": current_prompt,
+                    "response": response_text,
+                    "timestamp": current_timestamp or datetime.now(timezone.utc).isoformat(),
+                })
+        current_prompt = None
+        current_response_parts = []
+        current_timestamp = None
+
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for raw in fh:
+                raw = raw.strip()
+                if not raw:
+                    continue
+                try:
+                    obj = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+
+                t = obj.get("type", "")
+                src = obj.get("source", "")
+
+                if t == "USER_INPUT" or (src == "USER_EXPLICIT" and t == "USER_INPUT"):
+                    save_current_turn()
+                    content = obj.get("content", "")
+                    cleaned = clean_antigravity_prompt(content)
+                    if cleaned:
+                        current_prompt = cleaned
+                        current_timestamp = obj.get("created_at") or obj.get("timestamp")
+
+                elif t == "PLANNER_RESPONSE" and src == "MODEL":
+                    content = obj.get("content", "")
+                    if content and content.strip():
+                        current_response_parts.append(content.strip())
+
+        save_current_turn()
+    except Exception as exc:
+        logger.warning("Could not parse Antigravity transcript at %s: %s", path, exc)
+
+    return turns
+
+
+def find_antigravity_transcripts(dirs: list[Path]) -> list[tuple[str, Path]]:
+    """
+    Find all transcript.jsonl files under directories.
+    De-duplicates by conversation ID (directory name 3 levels up),
+    prioritizing directories in list order.
+    Returns list of (conversation_id, path), sorted chronologically by mtime.
+    """
+    seen_ids = set()
+    collected = []
+
+    for d in dirs:
+        expanded = d.expanduser()
+        if not expanded.exists():
+            continue
+        for p in expanded.glob("**/transcript.jsonl"):
+            convo_id = p.parents[2].name
+            if convo_id in seen_ids:
+                continue
+            seen_ids.add(convo_id)
+            collected.append((convo_id, p))
+
+    collected.sort(key=lambda item: item[1].stat().st_mtime)
+    return collected
+
+
+def load_historical_imported_set() -> set[str]:
+    """Load session IDs from data/antigravity_imported.json if it exists."""
+    if ANTIGRAW_HISTORICAL_FILE.exists():
+        try:
+            return set(json.loads(ANTIGRAW_HISTORICAL_FILE.read_text()))
+        except Exception:
+            pass
+    return set()
+
+
+def infer_antigravity_scope(path: Path) -> str:
+    """
+    Infer the memory scope for an Antigravity transcript by scanning
+    its log file for any Developer workspace paths.
+    """
+    pattern = re.compile(r"/Users/[^/]+/Developer/([a-zA-Z0-9_\-]+)")
+    try:
+        with path.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                m = pattern.search(line)
+                if m:
+                    return f"project:{m.group(1)}"
+    except Exception as exc:
+        logger.warning("Error inferring scope for Antigravity session at %s: %s", path, exc)
+    return ANTIGRAW_SCOPE
+
+
 # ── Single poll pass ───────────────────────────────────────────────────────────
 
 async def run_once(
@@ -730,6 +867,44 @@ async def run_once(
     else:
         logger.debug("Codex state DB not found at %s", CODEX_STATE_DB)
 
+    # ── Antigravity ───────────────────────────────────────────────────────────
+    ag_files = find_antigravity_transcripts(ANTIGRAW_DIRS)
+    if ag_files:
+        historical_imported = load_historical_imported_set()
+        ag_state = state.setdefault("antigravity", {})
+        ag_sessions = ag_state.setdefault("sessions", {})
+        
+        # Ensure historical imports are in state so we don't re-import their existing turns
+        for convo_id, path in ag_files:
+            if convo_id in historical_imported and convo_id not in ag_sessions:
+                turns = parse_antigravity_turns(path)
+                ag_sessions[convo_id] = len(turns)
+        
+        for convo_id, path in ag_files:
+            turns = parse_antigravity_turns(path)
+            prev_turns_count = ag_sessions.get(convo_id, 0)
+            
+            if len(turns) > prev_turns_count:
+                new_turns = turns[prev_turns_count:]
+                post_payload = []
+                for turn in new_turns:
+                    post_payload.append({
+                        "prompt": turn["prompt"],
+                        "response": turn["response"],
+                        "timestamp": turn["timestamp"],
+                        "session_id": convo_id,
+                    })
+                
+                scope = infer_antigravity_scope(path)
+                logger.info(
+                    "Antigravity: session %s — %d total turn(s), %d new | inferred scope=%s",
+                    convo_id[:20], len(turns), len(new_turns), scope,
+                )
+                ok = await post_turns(post_payload, "antigravity", scope, client, dry_run=dry_run)
+                if ok:
+                    ag_sessions[convo_id] = len(turns)
+                    ag_state["last_run"] = now
+
     return state
 
 
@@ -745,11 +920,12 @@ async def main(args: argparse.Namespace) -> None:
 
     opencode_db = find_opencode_db()
     logger.info(
-        "Watcher starting | poll=%ds | gateway=%s | hermes=%s | opencode=%s | codex=%s",
+        "Watcher starting | poll=%ds | gateway=%s | hermes=%s | opencode=%s | codex=%s | antigravity=%d_dirs",
         POLL_INTERVAL, GATEWAY_URL,
         HERMES_DB if HERMES_DB.exists() else "(not found)",
         opencode_db or "(not found)",
         CODEX_STATE_DB if CODEX_STATE_DB.exists() else "(not found)",
+        sum(1 for d in ANTIGRAW_DIRS if d.expanduser().exists()),
     )
 
     async with httpx.AsyncClient() as client:

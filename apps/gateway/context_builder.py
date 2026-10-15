@@ -180,11 +180,11 @@ def build_context_block(packet: ContextPacket) -> tuple[str, MemoryContextStats]
             lines.extend(node_lines)
             lines.append("")
 
-    # ── 4. Transcript snippets (last resort) ──────────────────────────────────
-    # Only inject when the graph returned nothing useful. If facts or episodes
-    # are present, they already cover the signal; snippets would just add noise
-    # and consume budget that could have been used for higher-quality items.
-    if packet.snippets and stats.facts == 0 and stats.episodes == 0:
+    # ── 4. Transcript snippets ────────────────────────────────────────────────
+    # Always inject when available — event_summary fields make these compact and
+    # high-signal, so they complement Graphiti facts/episodes rather than adding
+    # noise. Budget enforcement above already limits total context size.
+    if packet.snippets:
         snip_lines: list[str] = []
         for snippet in packet.snippets:
             line = shorten(snippet, width=400, placeholder="…")
