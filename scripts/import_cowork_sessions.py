@@ -165,6 +165,8 @@ def _is_tool_noise(text: str) -> bool:
     Also covers the "--- MODE SWITCH: PROGRESS SUMMARY ---" checkpoint
     messages Cowork injects to request an internal progress recap — these
     are bookkeeping prompts, not something the user typed.
+    Also covers claude-mem's "Condense the tool payload below..." summarizer
+    calls, which Cowork logs as standalone sessions.
     """
     if not text:
         return True
@@ -175,6 +177,7 @@ def _is_tool_noise(text: str) -> bool:
         or stripped.startswith("<function_results>")
         or stripped.startswith("<system-reminder>")
         or stripped.startswith("--- MODE SWITCH: PROGRESS SUMMARY ---")
+        or stripped.startswith("Condense the tool payload below to under")
     ):
         return True
     return "<observed_from_primary_session>" in stripped[:500]

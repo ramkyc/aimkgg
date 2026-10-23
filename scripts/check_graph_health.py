@@ -49,6 +49,7 @@ _NOISE_MARKERS = (
     "<function_results>",
     "<system-reminder>",
     "--- MODE SWITCH: PROGRESS SUMMARY ---",
+    "Condense the tool payload below to under",
 )
 
 _TURN_RE = re.compile(r"USER: .*?\nASSISTANT: .*", re.DOTALL)
