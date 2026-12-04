@@ -16,6 +16,7 @@ Configuration (via .env):
 
 from __future__ import annotations
 
+from collections import OrderedDict
 import logging
 import math
 import os
@@ -32,6 +33,10 @@ _EMBED_URL = f"{_OLLAMA_BASE}/api/embed"
 
 # Cap corpus size: nomic-embed-text is fast, but 500 API calls would stall retrieval
 _CORPUS_LIMIT = 200
+
+# Batch size and LRU cache capacity for corpus embeddings (read at call time)
+_EMBED_BATCH_SIZE = 16
+_EMBED_CACHE_MAX = 2000
 
 # Minimum cosine similarity to include a snippet
 _MIN_SCORE = 0.30
@@ -78,13 +83,33 @@ class TranscriptSearch:
     """
     Semantic search over the SQLite transcript store using Ollama embeddings.
 
-    Embeddings are computed on every call (no local cache needed — nomic-embed-text
-    is fast and the corpus is capped at _CORPUS_LIMIT rows). Falls back to a simple
-    SQL LIKE search when Ollama is unavailable.
+    Corpus text embeddings are cached per instance in an in-memory LRU cache
+    (up to _EMBED_CACHE_MAX entries) so each unique text is embedded once;
+    the query is embedded on every call. Falls back to a simple SQL LIKE
+    search when Ollama is unavailable.
     """
 
     def __init__(self, db_path: str | None = None) -> None:
         self._db_path = db_path or os.environ.get("SQLITE_PATH", "data/sqlite/transcripts.db")
+        self._embed_cache: OrderedDict[str, list[float]] = OrderedDict()
+
+    def _cache_get(self, text: str) -> list[float] | None:
+        """Return cached embedding for `text` and mark it recently used."""
+        vec = self._embed_cache.get(text)
+        if vec is not None:
+            self._embed_cache.move_to_end(text)
+        return vec
+
+    def _cache_put(self, text: str, vec: list[float]) -> None:
+        """Store embedding for `text`, evicting least recently used entries if over capacity."""
+        max_entries = _EMBED_CACHE_MAX
+        if max_entries <= 0:
+            self._embed_cache.clear()
+            return
+        self._embed_cache[text] = vec
+        self._embed_cache.move_to_end(text)
+        while len(self._embed_cache) > max_entries:
+            self._embed_cache.popitem(last=False)
 
     def _get_connection(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path)
@@ -138,22 +163,42 @@ class TranscriptSearch:
         # Use summary when present; otherwise fall back to raw response text
         texts = [r['event_summary'] or r['response'] for r in rows]
 
-        # ── 2. Embed query + corpus in two batches ─────────────────────────────
+        # Collect cached vectors for this search and deduplicate missing texts in corpus order
+        vectors: dict[str, list[float]] = {}
+        missing: list[str] = []
+        seen_missing: set[str] = set()
+        for text in texts:
+            if text in vectors:
+                continue
+            cached = self._cache_get(text)
+            if cached is not None:
+                vectors[text] = cached
+            elif text not in seen_missing:
+                seen_missing.add(text)
+                missing.append(text)
+
+        # ── 2. Embed query + missing corpus texts in bounded batches ───────────
+        batch_size = max(1, _EMBED_BATCH_SIZE)
         async with httpx.AsyncClient() as client:
             query_embeddings = await _embed_batch([query], client)
-            if query_embeddings is None:
+            if not query_embeddings:
                 return self._fallback_search(query, scope, limit)
 
-            corpus_embeddings = await _embed_batch(texts, client)
-            if corpus_embeddings is None:
-                return self._fallback_search(query, scope, limit)
+            for start in range(0, len(missing), batch_size):
+                batch = missing[start : start + batch_size]
+                batch_embeddings = await _embed_batch(batch, client)
+                if batch_embeddings is None or len(batch_embeddings) != len(batch):
+                    return self._fallback_search(query, scope, limit)
+                for text, vec in zip(batch, batch_embeddings):
+                    vectors[text] = vec
+                    self._cache_put(text, vec)
 
         query_vec = query_embeddings[0]
 
         # ── 3. Cosine similarity + rank ────────────────────────────────────────
         scored: list[tuple[float, str]] = []
-        for vec, text in zip(corpus_embeddings, texts):
-            score = _cosine(query_vec, vec)
+        for text in texts:
+            score = _cosine(query_vec, vectors[text])
             if score >= _MIN_SCORE:
                 scored.append((score, text))
 
