@@ -63,6 +63,8 @@ project_scope_detection:
 #   - default_scope catches any Space not listed here.
 #
 # Edit this file freely — changes take effect on the next import run.
+# Spaces you do not want in git go in config/scopes.local.yaml (ignored), with
+# the same perplexity_space_scopes.spaces layout; its entries override these.
 # Space names must match exactly what appears in Perplexity (case-sensitive).
 
 perplexity_space_scopes:
@@ -77,13 +79,11 @@ perplexity_space_scopes:
     "Trading Ideas":                    "project:trading"
     "OpenAlgo Installation":            "project:openalgo"
     "Mac_highliter":                    "project:mac_highliter"
-    "Defense Project":                  "project:defense"
     "Emacs AI Workspace":               "project:emaw"
     "Automated video generation":       "project:avp"
     
 
     # ── Personal (never injected into work/project sessions) ──────────────────
-    "Monthly Expenses & Receipts watch": "global:personal"
     "English Language skills":           "global:personal"
     "Home Device Maintenance Automation": "global:personal"
 

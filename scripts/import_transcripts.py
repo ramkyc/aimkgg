@@ -93,16 +93,20 @@ DEFAULT_SCOPE   = "global:work"
 DEFAULT_BATCH   = 20   # turns per /ingest call (larger = fewer HTTP calls)
 
 _SCOPES_YAML = Path(__file__).parents[1] / "config" / "scopes.yaml"
+_SCOPES_LOCAL_YAML = _SCOPES_YAML.with_name("scopes.local.yaml")  # git-ignored
 
 
 def load_space_scope_map() -> tuple[dict[str, str], str]:
     """
-    Load the perplexity_space_scopes mapping from config/scopes.yaml.
+    Load the perplexity_space_scopes mapping from config/scopes.yaml, with
+    entries from config/scopes.local.yaml (if present) overriding it.
 
     Returns:
         (space_name → scope dict,  default_scope_string)
 
     Falls back gracefully if yaml is unavailable or the config key is absent.
+    A broken local file raises: ignoring it could file private Spaces under
+    the default scope.
     """
     if yaml is None or not _SCOPES_YAML.exists():
         return {}, DEFAULT_SCOPE
@@ -110,11 +114,18 @@ def load_space_scope_map() -> tuple[dict[str, str], str]:
         with open(_SCOPES_YAML) as f:
             cfg = yaml.safe_load(f) or {}
         pplx = cfg.get("perplexity_space_scopes") or {}
-        return pplx.get("spaces") or {}, pplx.get("default_scope", DEFAULT_SCOPE)
+        spaces, default = pplx.get("spaces") or {}, pplx.get("default_scope", DEFAULT_SCOPE)
     except Exception as exc:
         print(f"  WARNING: could not load space→scope config ({exc}); using {DEFAULT_SCOPE!r}",
               file=sys.stderr)
-        return {}, DEFAULT_SCOPE
+        spaces, default = {}, DEFAULT_SCOPE
+
+    if _SCOPES_LOCAL_YAML.exists():
+        with open(_SCOPES_LOCAL_YAML) as f:
+            local = (yaml.safe_load(f) or {}).get("perplexity_space_scopes") or {}
+        spaces = {**spaces, **(local.get("spaces") or {})}
+        default = local.get("default_scope", default)
+    return spaces, default
 
 
 # ── Turn dataclass ─────────────────────────────────────────────────────────────

@@ -13,6 +13,9 @@ venv/
 # Secrets — never commit
 .env
 
+# Private Perplexity Space names
+config/scopes.local.yaml
+
 # Data — runtime state and personal history; never commit
 data/sqlite/
 data/cache/
