@@ -15,13 +15,19 @@ from fastapi.testclient import TestClient
 
 
 @pytest.fixture
-def mock_app():
+def mock_app(tmp_path, monkeypatch):
     """Create a test app with mocked state."""
+    monkeypatch.setenv("SQLITE_PATH", str(tmp_path / "transcripts.db"))
+    import apps.gateway.main as main
+
+    # Patch the names the app actually looks up: patching the source modules has
+    # no effect once apps.gateway.main has been imported.
     with (
-        patch("apps.retriever.graph_client.GraphClient") as MockGraph,
-        patch("data.db.TranscriptStore") as MockDB,
-        patch("apps.retriever.transcript_search.TranscriptSearch") as MockSearch,
-        patch("apps.workers.extraction_worker.ExtractionWorker") as MockWorker,
+        patch.object(main, "GraphClient") as MockGraph,
+        patch.object(main, "TranscriptStore") as MockDB,
+        patch.object(main, "TranscriptSearch") as MockSearch,
+        patch.object(main, "ExtractionWorker") as MockWorker,
+        patch("apps.gateway.router.summarize_turn", AsyncMock(return_value="summary")),
     ):
         mock_graph = MockGraph.return_value
         mock_graph.connect = AsyncMock()
@@ -34,6 +40,7 @@ def mock_app():
         mock_db = MockDB.return_value
         mock_db.initialise = AsyncMock()
         mock_db.save_event = AsyncMock()
+        mock_db.content_hash_exists = AsyncMock(return_value=False)
         mock_db.health_check = AsyncMock(return_value=True)
 
         mock_search = MockSearch.return_value
@@ -43,13 +50,7 @@ def mock_app():
         mock_worker.start = MagicMock()
         mock_worker.stop = MagicMock()
 
-        from apps.gateway.main import app
-        app.state.graph_client = mock_graph
-        app.state.db = mock_db
-        app.state.transcript_search = mock_search
-        app.state.extraction_worker = mock_worker
-
-        yield app
+        yield main.app
 
 
 def test_health_endpoint(mock_app):
@@ -90,3 +91,5 @@ def test_ingest_endpoint(mock_app):
         data = resp.json()
         assert data["accepted"] == 1
         assert len(data["event_ids"]) == 1
+        saved = mock_app.state.db.save_event.await_args.args[0]
+        assert saved.event_summary == "summary"

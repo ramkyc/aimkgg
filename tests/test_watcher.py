@@ -29,6 +29,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parents[1]))
 sys.path.insert(0, str(Path(__file__).parents[1] / "scripts"))
 
+import watch_local_dbs
 from watch_local_dbs import (
     extract_hermes_turns,
     extract_opencode_turns,
@@ -38,6 +39,24 @@ from watch_local_dbs import (
     run_once,
     save_state,
 )
+
+
+# ── Isolation ──────────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _isolate_watcher_paths(tmp_path, monkeypatch):
+    """Point every path the watcher reads or writes at an empty temp directory,
+    so no test can touch this machine's real chat histories or state files."""
+    home = tmp_path / "isolated"
+    for name, value in {
+        "STATE_FILE":               home / "watcher_state.json",
+        "HERMES_DB":                home / "hermes" / "state.db",
+        "OPENCODE_DB_CANDIDATES":   [home / "opencode" / "opencode.db"],
+        "CODEX_STATE_DB":           home / "codex" / "state_5.sqlite",
+        "ANTIGRAW_DIRS":            [home / "antigravity" / "brain"],
+        "ANTIGRAW_HISTORICAL_FILE": home / "antigravity_imported.json",
+    }.items():
+        monkeypatch.setattr(watch_local_dbs, name, value)
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -356,7 +375,8 @@ class TestExtractOpencodeTurns:
             {"session_id": "s1", "role": "assistant", "text": "It maps cwd to namespaces."},
         ])
         try:
-            turns, last_id = extract_opencode_turns(Path(path), 0)
+            turns, last_id, scope_map = extract_opencode_turns(Path(path), 0)
+            assert scope_map == {}   # no session table in this schema
             assert len(turns) == 1
             assert "scope_resolver" in turns[0]["prompt"]
             assert last_id > 0
@@ -369,9 +389,10 @@ class TestExtractOpencodeTurns:
             {"session_id": "s1", "role": "assistant", "text": "old reply"},
         ])
         try:
-            _, last_id = extract_opencode_turns(Path(path), 0)
-            turns2, _ = extract_opencode_turns(Path(path), last_id)
+            _, last_id, _ = extract_opencode_turns(Path(path), 0)
+            turns2, last_id2, _ = extract_opencode_turns(Path(path), last_id)
             assert turns2 == []
+            assert last_id2 == last_id
         finally:
             os.unlink(path)
 
@@ -381,7 +402,7 @@ class TestExtractOpencodeTurns:
             {"session_id": "s1", "role": "assistant", "text": "a1"},
         ])
         try:
-            _, last_id = extract_opencode_turns(Path(path), 0)
+            _, last_id, _ = extract_opencode_turns(Path(path), 0)
 
             # Insert new rows directly using real schema (role inside data JSON)
             conn = sqlite3.connect(path)
@@ -398,14 +419,15 @@ class TestExtractOpencodeTurns:
             conn.commit()
             conn.close()
 
-            turns2, _ = extract_opencode_turns(Path(path), last_id)
+            turns2, _, _ = extract_opencode_turns(Path(path), last_id)
             assert len(turns2) == 1
             assert turns2[0]["prompt"] == "q2"
         finally:
             os.unlink(path)
 
     def test_nonexistent_db_returns_empty(self):
-        turns, last_id = extract_opencode_turns(Path("/tmp/no_opencode.db"), 0)
+        turns, last_id, scope_map = extract_opencode_turns(Path("/tmp/no_opencode.db"), 0)
+        assert scope_map == {}
         assert turns == []
         assert last_id == 0
 
@@ -432,7 +454,7 @@ class TestExtractOpencodeTurns:
         conn.commit()
         conn.close()
         try:
-            turns, _ = extract_opencode_turns(Path(path), 0)
+            turns, _, _ = extract_opencode_turns(Path(path), 0)
             # m1 has no text content → no pairable user message
             assert turns == []
         finally:
@@ -466,7 +488,7 @@ class TestExtractOpencodeTurns:
         conn.commit()
         conn.close()
         try:
-            turns, _ = extract_opencode_turns(Path(path), 0)
+            turns, _, _ = extract_opencode_turns(Path(path), 0)
             assert len(turns) == 1
             assert turns[0]["prompt"]   == "question from part table"
             assert turns[0]["response"] == "answer from part table"
@@ -568,7 +590,12 @@ class TestStateManagement:
             state = {"hermes": {"last_id": 42}, "opencode": {"last_id": 7}}
             save_state(state)
             loaded = load_state()
-        assert loaded == state
+        assert loaded == {
+            "hermes":      {"last_id": 42},
+            "opencode":    {"last_id": 7},
+            "codex":       {"last_ts": 0},       # default for a source not saved
+            "antigravity": {"sessions": {}},     # default for a source not saved
+        }
 
     def test_load_missing_file_returns_defaults(self, tmp_path):
         state_file = tmp_path / "no_state.json"
@@ -610,6 +637,14 @@ class TestRunOnce:
         client = AsyncMock()
         client.post = AsyncMock(return_value=mock_resp)
         return client
+
+    @pytest.mark.asyncio
+    async def test_unpatched_sources_are_isolated(self):
+        """With only the autouse isolation in place there is nothing to ingest."""
+        client = self._make_http_client()
+        await run_once(client, load_state())
+        # Compare a count only: a failure must not print captured chat content.
+        assert client.post.call_count == 0
 
     @pytest.mark.asyncio
     async def test_state_advances_on_successful_post(self, tmp_path):
@@ -692,7 +727,7 @@ class TestRunOnce:
         with patch("watch_local_dbs.HERMES_DB", hermes_db), \
              patch("watch_local_dbs.find_opencode_db", return_value=opencode_db), \
              patch("watch_local_dbs.extract_hermes_turns",   return_value=(fake_turn, 3)), \
-             patch("watch_local_dbs.extract_opencode_turns", return_value=(fake_turn, 7)), \
+             patch("watch_local_dbs.extract_opencode_turns", return_value=(fake_turn, 7, {})), \
              patch("watch_local_dbs.post_turns", return_value=True):
             new_state = await run_once(client, state)
 

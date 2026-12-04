@@ -164,11 +164,13 @@ class TestFallbackSearch:
               timestamp TEXT,
               scope TEXT,
               prompt TEXT,
-              response TEXT
+              response TEXT,
+              request_type TEXT,
+              event_summary TEXT
             )
         """)
         conn.executemany(
-            "INSERT INTO events VALUES (?,?,?,?,?)",
+            "INSERT INTO events (event_id, timestamp, scope, prompt, response) VALUES (?,?,?,?,?)",
             [
                 ("e1", "2024-01-01", "global:work", "How do I configure Neo4j?", "Use bolt://localhost:7687."),
                 ("e2", "2024-01-02", "global:work", "What is Graphiti used for?", "Knowledge graph ORM."),
@@ -190,8 +192,15 @@ class TestFallbackSearch:
         conn = self._make_db()
         ts = self._make_search(conn)
         results = ts._fallback_search("configure Neo4j", scope=None, limit=5)
-        assert len(results) >= 1
-        assert any("Neo4j" in r or "neo4j" in r.lower() for r in results)
+        # The row matches on its prompt; the snippet returned is the answer text
+        assert results == ["Use bolt://localhost:7687."]
+
+    def test_event_summary_preferred_over_response(self):
+        conn = self._make_db()
+        conn.execute("UPDATE events SET event_summary = 'Neo4j setup summary' WHERE event_id = 'e1'")
+        ts = self._make_search(conn)
+        results = ts._fallback_search("configure Neo4j", scope=None, limit=5)
+        assert results == ["Neo4j setup summary"]
 
     def test_scope_filter_excludes_other_scopes(self):
         conn = self._make_db()
@@ -207,11 +216,21 @@ class TestFallbackSearch:
         assert len(results) >= 1
 
     def test_short_keywords_ignored(self):
-        """Words ≤4 chars are stripped — 'buy' is skipped."""
+        """Words of ≤2 chars are not keywords: 'is' occurs in a row but must not match."""
         conn = self._make_db()
         ts = self._make_search(conn)
-        results = ts._fallback_search("buy", scope=None, limit=5)
+        results = ts._fallback_search("is xyzzy-no-match-term", scope=None, limit=5)
         assert results == []
+
+    def test_three_char_keyword_matches(self):
+        conn = self._make_db()
+        ts = self._make_search(conn)
+        assert ts._fallback_search("buy", scope=None, limit=5) == ["Sure!"]
+
+    def test_query_without_keywords_returns_most_recent(self):
+        conn = self._make_db()
+        ts = self._make_search(conn)
+        assert ts._fallback_search("is it", scope=None, limit=2) == ["Hi!", "Sure!"]
 
     def test_limit_respected(self):
         conn = self._make_db()
@@ -244,11 +263,14 @@ class TestEmbeddingSearch:
               timestamp TEXT,
               scope TEXT,
               prompt TEXT,
-              response TEXT
+              response TEXT,
+              request_type TEXT,
+              event_summary TEXT
             )
         """)
         conn.execute(
-            "INSERT INTO events VALUES ('e1','2024-01-01','global:work','How to use Neo4j?','Install bolt.')"
+            "INSERT INTO events (event_id, timestamp, scope, prompt, response) "
+            "VALUES ('e1','2024-01-01','global:work','How to use Neo4j?','Install bolt.')"
         )
         conn.commit()
         conn.close()
@@ -299,8 +321,8 @@ class TestEmbeddingSearch:
                 # search() catches and falls back; _embedding_search raises
                 results = await ts.search("Neo4j", scope="global:work", limit=4)
 
-            # Fallback LIKE search may or may not match (word > 4 chars: "Neo4j" qualifies)
-            assert isinstance(results, list)
+            # Fallback LIKE search matches "Neo4j" in the prompt, returns the response
+            assert results == ["Install bolt."]
         finally:
             os.unlink(db_path)
 
@@ -498,10 +520,18 @@ class TestBuildContextBlock:
     def test_higher_confidence_facts_ranked_first(self):
         """Higher-confidence facts should appear earlier in the block."""
         from apps.gateway.context_builder import build_context_block
-        low = self._make_fact("low-conf-claim", confidence=0.1)
+        # Both must clear the MIN_FACT_CONFIDENCE cut-off to be ranked at all
+        low = self._make_fact("low-conf-claim", confidence=0.5)
         high = self._make_fact("high-conf-claim", confidence=0.99)
         block, stats = build_context_block(self._make_packet(facts=[low, high]))
         assert block.index("high-conf-claim") < block.index("low-conf-claim")
+
+    def test_below_minimum_confidence_fact_dropped(self):
+        from apps.gateway.context_builder import build_context_block, _MIN_FACT_CONFIDENCE
+        noise = self._make_fact("noise-claim", confidence=_MIN_FACT_CONFIDENCE - 0.01)
+        block, stats = build_context_block(self._make_packet(facts=[noise]))
+        assert "noise-claim" not in block
+        assert stats.facts == 0
 
     def test_stats_counts_all_sections(self):
         from apps.gateway.context_builder import build_context_block
