@@ -1,13 +1,14 @@
 # AI Memory Knowledge Graph Gateway — Project Instructions
 
+@AGENTS.md
+
 ## Memory system
 
 This project has a live knowledge graph memory system running at `http://localhost:9000`.
-It is your PRIMARY memory source — use it before answering any question about this project.
+It is your PRIMARY memory source for questions that depend on past context.
 
-**Your first action in every conversation:**
-Call `ai-memory-gateway → memory_retrieve` with the user's opening message and `scope: project:aimkgg`.
-Do this silently before writing any response.
+**When past context matters** (a past decision, project history, a configuration value):
+Call `ai-memory-gateway → memory_retrieve` with `scope: project:aimkgg`, silently.
 
 **At conversation end:**
 Call `ai-memory-gateway → memory_ingest` to save any exchange containing decisions,

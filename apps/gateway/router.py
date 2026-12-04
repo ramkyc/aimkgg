@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
+import os
 import time
 import uuid
 from typing import Any
@@ -52,6 +53,15 @@ from schemas.graph import ContextPacket, GraphEpisode, GraphFact, GraphNode
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+_DEFAULT_RETRIEVAL_TIMEOUT_S = float(os.getenv("RETRIEVAL_TIMEOUT_S") or "20.0")
+
+SEARCH_TIMEOUTS_S: dict[str, float] = {
+    "facts": _DEFAULT_RETRIEVAL_TIMEOUT_S,
+    "nodes": _DEFAULT_RETRIEVAL_TIMEOUT_S,
+    "episodes": _DEFAULT_RETRIEVAL_TIMEOUT_S,
+    "snippets": _DEFAULT_RETRIEVAL_TIMEOUT_S,
+}
+
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
 
@@ -71,6 +81,26 @@ def get_http_client(request: Request) -> httpx.AsyncClient:
     return request.app.state.http_client
 
 
+async def _run_timed_search(name: str, coro: Any) -> tuple[Any, int]:
+    """Run a single retrieval search under its configured timeout."""
+    limit = SEARCH_TIMEOUTS_S.get(name, _DEFAULT_RETRIEVAL_TIMEOUT_S)
+    t0 = time.monotonic()
+    try:
+        async with asyncio.timeout(limit):
+            result = await coro
+        return result, int((time.monotonic() - t0) * 1000)
+    except TimeoutError:
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        logger.warning("Retrieval search %s timed out after %ss", name, limit)
+        return [], duration_ms
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        logger.warning("Retrieval search %s failed: %s", name, exc)
+        return [], duration_ms
+
+
 async def _retrieve_context(
     graph_client,
     transcript_search,
@@ -81,24 +111,30 @@ async def _retrieve_context(
     """Run all retrieval calls in parallel and return a ContextPacket."""
     t0 = time.monotonic()
 
-    # Parallel retrieval
-    facts_task = graph_client.search_facts(prompt, namespaces)
-    nodes_task = graph_client.search_nodes(prompt, namespaces)
-    episodes_task = graph_client.get_episodes(primary_namespace, query=prompt)
-    snippets_task = transcript_search.search(prompt, scope=primary_namespace)
-
-    facts_raw, nodes_raw, episodes_raw, snippets = await asyncio.gather(
-        facts_task, nodes_task, episodes_task, snippets_task,
-        return_exceptions=True,
+    (
+        (facts_raw, facts_ms),
+        (nodes_raw, nodes_ms),
+        (episodes_raw, episodes_ms),
+        (snippets_clean, snippets_ms),
+    ) = await asyncio.gather(
+        _run_timed_search("facts", graph_client.search_facts(prompt, namespaces)),
+        _run_timed_search("nodes", graph_client.search_nodes(prompt, namespaces)),
+        _run_timed_search("episodes", graph_client.get_episodes(primary_namespace, query=prompt)),
+        _run_timed_search("snippets", transcript_search.search(prompt, scope=primary_namespace)),
     )
 
-    def _safe(result, default):
-        return default if isinstance(result, Exception) else result
+    total_ms = int((time.monotonic() - t0) * 1000)
+    logger.info(
+        "Retrieval complete: facts=%dms nodes=%dms episodes=%dms snippets=%dms",
+        facts_ms,
+        nodes_ms,
+        episodes_ms,
+        snippets_ms,
+    )
 
-    facts = [GraphFact(**f) for f in _safe(facts_raw, [])]
-    nodes = [GraphNode(**n) for n in _safe(nodes_raw, [])]
-    episodes = [GraphEpisode(**e) for e in _safe(episodes_raw, [])]
-    snippets_clean = _safe(snippets, [])
+    facts = [GraphFact(**f) for f in facts_raw]
+    nodes = [GraphNode(**n) for n in nodes_raw]
+    episodes = [GraphEpisode(**e) for e in episodes_raw]
 
     return ContextPacket(
         scope=primary_namespace,
@@ -106,7 +142,7 @@ async def _retrieve_context(
         nodes=nodes,
         episodes=episodes,
         snippets=snippets_clean,
-        retrieval_latency_ms=int((time.monotonic() - t0) * 1000),
+        retrieval_latency_ms=total_ms,
     )
 
 
